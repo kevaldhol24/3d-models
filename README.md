@@ -1,5 +1,7 @@
 # 3D Models
 
+> **Quality bar:** every model must meet [`MODEL_QUALITY.md`](MODEL_QUALITY.md). The current `bike/` and `kid/` folders are code-built **prototypes** and don't yet meet it; the kid in particular is a placeholder.
+
 These models are built entirely in code with Three.js. There are no external model files: every mesh is generated at runtime from curves, lathes, lofts and extrusions.
 
 | Model | Folder | What it is |
