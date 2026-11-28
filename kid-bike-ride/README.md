@@ -1,5 +1,7 @@
 # Kid Bike Ride
 
+> **Work in progress. Start with [`HANDOFF.md`](HANDOFF.md)**: full history, the owner's feedback (`feedback/`), open issues and next steps. `index.html` is v2 (WIP); `index-v1.html` is the previous version.
+
 An original 1983 kid riding an early-80s high-rise bike, built with Three.js. The bike coasts on its own; hold **W** (or the Pedal button) to pedal.
 
 | File | What it is |

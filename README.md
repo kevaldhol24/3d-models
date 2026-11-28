@@ -7,7 +7,7 @@ These models are built entirely in code with Three.js. There are no external mod
 | Model | Folder | What it is |
 |---|---|---|
 | 1983 High-Rise Bike | [`bike/`](bike/) | An early-80s kid's bike: candy-paint frame, chrome high-rise bars, sparkle banana seat, sissy bar, 36-spoke wheels with knobby skinwall tyres, a link-by-link animated chain, metal-cage pedals, and a working headlamp. |
-| **Kid Bike Ride** | [`kid-bike-ride/`](kid-bike-ride/) | Meshy-generated kid and bike (CC BY 4.0), cleaned up and wired into a ride scene with IK pedalling. **First model at the `MODEL_QUALITY.md` tier.** |
+| **Kid Bike Ride** | [`kid-bike-ride/`](kid-bike-ride/) | Meshy-generated kid and bike (CC BY 4.0), cleaned up and wired into a ride scene with IK pedalling. Work in progress, see [`kid-bike-ride/HANDOFF.md`](kid-bike-ride/HANDOFF.md). |
 | 1983 Kid | [`kid/`](kid/) | An original stylized 80s kid: shaped head, eyes with iris and cornea, blinking lids, swept hair strands, glasses, a colour-block windbreaker, jeans, high-top sneakers and a backpack. He's on a simple joint rig with idle breathing, gaze tracking and a wave. |
 
 ## Run

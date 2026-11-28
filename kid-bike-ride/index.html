@@ -6,16 +6,16 @@
 <title>Kid Bike Ride</title>
 <style>
 /* VOICE: playful game prototype
-   IDEA: a quiet suburban road at golden hour
+   IDEA: a quiet suburban road on a clear afternoon
    PICTURE: the 3D scene fills the screen
    COLOUR and TYPE: sky blue / asphalt / grass; system UI
-   LAYOUT: full-bleed canvas, small HUD top-left, pedal button bottom-right */
+   LAYOUT: full-bleed canvas, small HUD top-left, controls bottom-right */
 html,body{margin:0;height:100%;overflow:hidden;background:#9fd3ee;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
 canvas{display:block}
 #hud{position:fixed;top:12px;left:12px;background:rgba(14,22,32,.74);color:#fff;padding:10px 14px;border-radius:12px;font-size:14px;line-height:1.5;pointer-events:none}
 #spd{font-size:28px;font-weight:700}
 #hud b{background:#fff;color:#123;border-radius:4px;padding:0 6px}
-#ctl{position:fixed;right:14px;bottom:14px;display:flex;gap:10px;align-items:center}
+#ctl{position:fixed;right:14px;bottom:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
 #pedal{width:96px;height:96px;border-radius:50%;border:0;background:#ffcf33;color:#123;font:700 16px system-ui;box-shadow:0 4px 0 #b98d00;touch-action:none;user-select:none;cursor:pointer}
 #pedal.on{transform:translateY(3px);box-shadow:0 1px 0 #b98d00}
 .t{min-height:40px;padding:0 12px;border-radius:10px;border:0;background:rgba(14,22,32,.74);color:#fff;font:600 13px system-ui;cursor:pointer}
@@ -26,8 +26,8 @@ canvas{display:block}
 </head>
 <body>
 <div id="load">Loading models…</div>
-<div id="hud"><div id="spd">0 km/h</div><div id="state">Coasting</div><div>Hold <b>W</b> to pedal · drag to look</div></div>
-<div id="ctl"><button class="t" id="cam" aria-pressed="false">Side cam</button><button id="pedal" aria-label="Pedal">PEDAL</button></div>
+<div id="hud"><div id="spd">0 km/h</div><div id="state">Coasting</div><div>Hold <b>W</b> to pedal · drag to look · scroll to zoom</div></div>
+<div id="ctl"><button class="t" id="cam" aria-pressed="false">Side cam</button><button class="t" id="slow" aria-pressed="false">Slow-mo</button><button id="pedal" aria-label="Pedal">PEDAL</button></div>
 <div id="cred">Models created with Meshy – CC BY 4.0</div>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
 <script type="module">
@@ -35,22 +35,26 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 {
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
-// ---- measured points on the bike (raw glTF units, before scaling) ----
-const S = 9.0;                                     // raw → metres (16" kid's bike, sized to the rider)
+const TAU = Math.PI * 2;
+// ---- measured on the Meshy bike in Blender (raw glTF units; circle fits for hubs and chainring) ----
+const S = 9.0;                                         // raw → metres (16" kid's bike, sized to the rider)
+const PIV = {
+  front: V(-0.0382715, 0.0235781, 0), rear: V(0.0378882, 0.0225457, 0), bb: V(0.0027628, 0.0215740, 0),
+  rFront: 0.02278, rRear: 0.02185, ringR: 0.0105773, cogR: 0.0042912, chainZ: -0.0037727,
+  grips: [{ c: V(-0.0201233, 0.0933512, -0.0206509), ax: V(0.0986573, -0.1624344, -0.9817748), r: 0.0018190 },
+          { c: V(-0.0217902, 0.0880500, 0.0242839), ax: V(0.0985073, -0.2938664, 0.9507570), r: 0.0017933 }],
+};
 const SEAT = V(0.019, 0.0645, 0);
-const GRIP_L = V(-0.0202, 0.0933, -0.0207), GRIP_R = V(-0.0218, 0.0881, 0.0241);
-const PED_L = V(-0.00491, -0.00873, -0.01032), PED_R = V(-0.00069, 0.01198, 0.01015); // crank-local
-const WHEEL_R = 0.0228;
-const PTS = {};
-const CRUISE = 4.0, MAX = 7.0;                     // m/s
+const CRUISE = 4.0, MAX = 7.0;                         // m/s
 
 // ---- renderer / scene ----
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
-renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
@@ -58,21 +62,20 @@ scene.background = new THREE.Color(0x9fd3ee);
 scene.fog = new THREE.Fog(0x9fd3ee, 35, 130);
 scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
 scene.environmentIntensity = 0.6;
-const camera = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 0.05, 300);
+const camera = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 0.03, 300);
 scene.add(new THREE.HemisphereLight(0xdfefff, 0x6a8a4a, 1.1));
 const sun = new THREE.DirectionalLight(0xfff0d8, 2.6);
 sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.02;
 Object.assign(sun.shadow.camera, { left: -3, right: 3, top: 3, bottom: -3, near: 1, far: 30 });
 scene.add(sun, sun.target);
 
-// ---- road (tiles along -X, recycled) ----
+// ---- road ----
 const TILE = 40, TILES = 6, tiles = [];
 const mat = c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.95 });
 const grassM = mat(0x6cae4a), roadM = mat(0x3b4046), lineM = mat(0xf2f2f2), dashM = mat(0xf3c93c), curbM = mat(0xc9c4b8), postM = mat(0xe8e2d0);
 function tile() {
   const g = new THREE.Group(), plane = (w, d, m, y) => { const p = new THREE.Mesh(new THREE.PlaneGeometry(w, d), m); p.rotation.x = -Math.PI / 2; p.position.y = y; p.receiveShadow = true; return p; };
-  g.add(plane(TILE, 90, grassM, 0));
-  g.add(plane(TILE, 7, roadM, 0.005));
+  g.add(plane(TILE, 90, grassM, 0)); g.add(plane(TILE, 7, roadM, 0.005));
   for (const z of [-3.35, 3.35]) { const l = plane(TILE, 0.14, lineM, 0.01); l.position.z = z; g.add(l); }
   for (let x = -TILE / 2 + 2; x < TILE / 2; x += 5) { const d = plane(2.5, 0.16, dashM, 0.01); d.position.x = x; g.add(d); }
   for (const z of [-3.6, 3.6]) { const c = new THREE.Mesh(new THREE.BoxGeometry(TILE, 0.12, 0.3), curbM); c.position.set(0, 0.06, z); c.receiveShadow = true; g.add(c); }
@@ -81,180 +84,254 @@ function tile() {
 }
 for (let i = 0; i < TILES; i++) { const t = tile(); t.position.x = -TILE * i + TILE; scene.add(t); tiles.push(t); }
 
+// ---- procedural drivetrain (metres, in bike space): chainring, arms, level pedals, chain ----
+const M = {
+  chrome: new THREE.MeshStandardMaterial({ color: 0xeeeeee, metalness: 1, roughness: 0.12 }),
+  steel: new THREE.MeshStandardMaterial({ color: 0x9a9da3, metalness: 1, roughness: 0.32 }),
+  chain: new THREE.MeshStandardMaterial({ color: 0x5e6167, metalness: 0.9, roughness: 0.42 }),
+  dark: new THREE.MeshStandardMaterial({ color: 0x232427, metalness: 0.7, roughness: 0.45 }),
+  amber: new THREE.MeshPhysicalMaterial({ color: 0xff9a10, emissive: 0x3a1800, roughness: 0.15, clearcoat: 1 }),
+};
+const PITCH = 0.0127, RING_T = 44, COG_T = 18;
+const rod = (a, b, r, m, seg = 16) => { const d = b.clone().sub(a), L = d.length(), o = new THREE.Mesh(new THREE.CylinderGeometry(r, r, L, seg), m); o.position.copy(a).addScaledVector(d, 0.5); o.quaternion.setFromUnitVectors(V(0, 1, 0), d.normalize()); return o; };
+function sprocket(N, holes) {
+  const R = PITCH / (2 * Math.sin(Math.PI / N)), step = TAU / N, s = new THREE.Shape();
+  for (let i = 0; i < N; i++) {
+    const a = i * step, pts = [[a - 0.5 * step, R - 0.0034], [a - 0.32 * step, R - 0.0024], [a - 0.2 * step, R + 0.0006], [a - 0.08 * step, R + 0.0028], [a + 0.08 * step, R + 0.0028], [a + 0.2 * step, R + 0.0006], [a + 0.32 * step, R - 0.0024]];
+    pts.forEach(([t, r], k) => (i === 0 && k === 0) ? s.moveTo(r * Math.cos(t), r * Math.sin(t)) : s.lineTo(r * Math.cos(t), r * Math.sin(t)));
+  }
+  s.closePath();
+  if (holes) for (let k = 0; k < 5; k++) {
+    const c = k * TAU / 5 + TAU / 10, h = new THREE.Path(), ro = R * 0.8, ri = R * 0.42;
+    for (let j = 0; j <= 10; j++) { const t = c - 0.42 + 0.84 * j / 10; h[j ? 'lineTo' : 'moveTo'](ro * Math.cos(t), ro * Math.sin(t)); }
+    for (let j = 0; j <= 6; j++) { const t = c + 0.3 - 0.6 * j / 6; h.lineTo(ri * Math.cos(t), ri * Math.sin(t)); }
+    h.closePath(); s.holes.push(h);
+  }
+  const g = new THREE.ExtrudeGeometry(s, { depth: 0.0028, bevelEnabled: true, bevelThickness: 0.0005, bevelSize: 0.0005, bevelSegments: 2, curveSegments: 4 }); g.translate(0, 0, -0.0014);
+  return { geo: g, R };
+}
+function rattrap(side) {               // metal cage pedal; spindle along +/-Z
+  const p = new THREE.Group();
+  p.add(rod(V(0, 0, 0), V(0, 0, side * 0.098), 0.0048, M.steel, 10));
+  p.add(rod(V(0, 0, side * 0.012), V(0, 0, side * 0.094), 0.0085, M.dark, 16));
+  const cage = new THREE.Shape(), L = 0.086, H = 0.011;
+  cage.moveTo(0, -H); for (let i = 0; i <= 6; i++) { const x = i / 6 * L; cage.lineTo(x, -H); if (i < 6) cage.lineTo(x + L / 12, -H - 0.004); }
+  cage.lineTo(L, H); for (let i = 6; i >= 0; i--) { const x = i / 6 * L; cage.lineTo(x, H); if (i > 0) cage.lineTo(x - L / 12, H + 0.004); }
+  cage.closePath();
+  for (const fx of [-1, 1]) { const g = new THREE.ExtrudeGeometry(cage, { depth: 0.0022, bevelEnabled: false }); g.rotateY(side < 0 ? Math.PI / 2 : -Math.PI / 2); const m = new THREE.Mesh(g, M.chrome); m.position.set(fx * 0.034, 0, side * 0.01); p.add(m); }
+  for (const z of [0.011, 0.096]) { const e = new THREE.Mesh(new RoundedBoxGeometry(0.072, 0.018, 0.0045, 1, 0.0016), M.chrome); e.position.z = side * z; p.add(e); }
+  for (const fx of [-1, 1]) { const r = new THREE.Mesh(new RoundedBoxGeometry(0.0025, 0.012, 0.03, 1, 0.0009), M.amber); r.position.set(fx * 0.0365, 0, side * 0.053); p.add(r); }
+  p.traverse(o => { if (o.isMesh) o.castShadow = true; });
+  return p;
+}
+function buildDrive(bike) {
+  const d = new THREE.Group(); d.scale.setScalar(1 / S); bike.add(d);          // metres inside the scaled bike
+  const BB = PIV.bb.clone().multiplyScalar(S), RH = PIV.rear.clone().multiplyScalar(S), zc = PIV.chainZ * S;
+  const crank = new THREE.Group(); crank.position.copy(BB); d.add(crank);
+  const ring = sprocket(RING_T, true), ringM = new THREE.Mesh(ring.geo, M.chrome); ringM.position.z = zc; ringM.castShadow = true; crank.add(ringM);
+  crank.add(rod(V(0, 0, -0.072), V(0, 0, 0.072), 0.0085, M.chrome, 20));
+  for (const s of [-1, 1]) crank.add(rod(V(0, 0, s * 0.034), V(0, 0, s * 0.046), 0.016, M.chrome, 6));
+  const ARM = 0.112, pedals = [];
+  for (const s of [-1, 1]) {                                  // s=-1 drive side (ring side), arm points +X; other arm opposite
+    const dir = s < 0 ? 1 : -1, z0 = s * 0.046, z1 = s * 0.068;
+    const curve = new THREE.CatmullRomCurve3([V(0, 0, z0), V(dir * 0.03, 0, s * 0.055), V(dir * 0.08, 0, s * 0.066), V(dir * ARM, 0, z1)]);
+    const arm = new THREE.Mesh(new THREE.TubeGeometry(curve, 30, 0.0085, 14, false), M.chrome); arm.castShadow = true; crank.add(arm);
+    const pv = new THREE.Group(); pv.position.set(dir * ARM, 0, z1); crank.add(pv);
+    const ped = rattrap(s); pv.add(ped); pedals.push({ pv, side: s, center: s * 0.053 });
+  }
+  // chain path: ring arc → lower run → cog arc → upper run (moves CCW seen from +Z)
+  const R1 = ring.R, R2 = PITCH / (2 * Math.sin(Math.PI / COG_T));
+  const c1 = new THREE.Vector2(BB.x, BB.y), c2 = new THREE.Vector2(RH.x, RH.y), D = c1.distanceTo(c2);
+  const u = c2.clone().sub(c1).divideScalar(D), k = (R1 - R2) / D, perp = new THREE.Vector2(-u.y, u.x), sq = Math.sqrt(1 - k * k);
+  const nA = u.clone().multiplyScalar(k).addScaledVector(perp, sq), nB = u.clone().multiplyScalar(k).addScaledVector(perp, -sq);
+  const nUp = nA.y > nB.y ? nA : nB, nLo = nA.y > nB.y ? nB : nA;
+  const tu = Math.atan2(nUp.y, nUp.x), tl = Math.atan2(nLo.y, nLo.x) + TAU;
+  const L1 = R1 * (tl - tu), lowA = c1.clone().addScaledVector(nLo, R1), lowB = c2.clone().addScaledVector(nLo, R2), L2 = lowA.distanceTo(lowB);
+  const L3 = R2 * ((tu + TAU) - tl), upA = c2.clone().addScaledVector(nUp, R2), upB = c1.clone().addScaledVector(nUp, R1), L4 = upA.distanceTo(upB), LT = L1 + L2 + L3 + L4;
+  const at = s => { s = ((s % LT) + LT) % LT;
+    if (s < L1) { const t = tu + s / R1; return c1.clone().add(new THREE.Vector2(Math.cos(t), Math.sin(t)).multiplyScalar(R1)); } s -= L1;
+    if (s < L2) return lowA.clone().lerp(lowB, s / L2); s -= L2;
+    if (s < L3) { const t = tl + s / R2; return c2.clone().add(new THREE.Vector2(Math.cos(t), Math.sin(t)).multiplyScalar(R2)); } s -= L3;
+    return upA.clone().lerp(upB, s / L4); };
+  const NL = 2 * Math.round(LT / (2 * PITCH)), lp = LT / NL;
+  const plate = (re, w) => { const s = new THREE.Shape(), p = lp; s.moveTo(-p / 2, -re); s.quadraticCurveTo(0, -w, p / 2, -re); s.absarc(p / 2, 0, re, -Math.PI / 2, Math.PI / 2, false); s.quadraticCurveTo(0, w, -p / 2, re); s.absarc(-p / 2, 0, re, Math.PI / 2, Math.PI * 1.5, false); return new THREE.ExtrudeGeometry(s, { depth: 0.0009, bevelEnabled: false, curveSegments: 8 }).translate(0, 0, -0.00045); };
+  const outer = new THREE.InstancedMesh(plate(0.0046, 0.0033), M.chain, NL), inner = new THREE.InstancedMesh(plate(0.0042, 0.003), M.chain, NL);
+  const rollers = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.0034, 0.0034, 0.0052, 10).rotateX(Math.PI / 2), M.dark, NL);
+  const pins = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.0019, 0.0019, 0.0118, 8).rotateX(Math.PI / 2), M.chrome, NL);
+  [outer, inner, rollers, pins].forEach(m => { m.castShadow = true; m.frustumCulled = false; d.add(m); });
+  const tm = new THREE.Matrix4(), tq = new THREE.Quaternion(), one = V(1, 1, 1);
+  const update = off => { let no = 0, ni = 0; const P = []; for (let i = 0; i <= NL; i++) P.push(at(i * lp + off));
+    for (let i = 0; i < NL; i++) { const a = P[i], b = P[i + 1]; tq.setFromAxisAngle(V(0, 0, 1), Math.atan2(b.y - a.y, b.x - a.x));
+      const o = i % 2 === 0, dz = o ? 0.0047 : 0.0029, m = o ? outer : inner;
+      for (const s of [-1, 1]) { tm.compose(V((a.x + b.x) / 2, (a.y + b.y) / 2, zc + s * dz), tq, one); m.setMatrixAt(o ? no++ : ni++, tm); }
+      tm.compose(V(a.x, a.y, zc), tq, one); rollers.setMatrixAt(i, tm); pins.setMatrixAt(i, tm); }
+    outer.count = no; inner.count = ni; [outer, inner, rollers, pins].forEach(m => m.instanceMatrix.needsUpdate = true); };
+  update(0);
+  return { crank, pedals, R1, R2, update, group: d };
+}
+
 // ---- load ----
 const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 const parse = url => loader.loadAsync(url);
-const rig = new THREE.Group(); rig.position.z = 1.7; scene.add(rig);   // moves along -X in the right lane
-let bike, wheelF, wheelR, crank, kid, bones = {}, ready = false;
-
+const rig = new THREE.Group(); rig.position.z = 1.7; scene.add(rig);
+let bike, wheelF, wheelR, drive, kid, bones = {}, ready = false;
+const FOOT = {}, HANDS = {}, PTS = {};
 Promise.all([parse('models/bike.glb'), parse('models/kid.glb')]).then(([b, k]) => {
   bike = b.scene; bike.scale.setScalar(S); rig.add(bike);
   bike.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
-  // compression re-centres each part, so hang the moving parts on pivots at their real hubs / bottom bracket
   bike.updateMatrixWorld(true);
   const pivot = (name, p) => { const g = new THREE.Group(); g.position.copy(p); bike.add(g); g.updateMatrixWorld(true); g.attach(bike.getObjectByName(name)); return g; };
-  wheelF = pivot('wheel_front', V(-0.0384, 0.0228, 0)); wheelR = pivot('wheel_rear', V(0.03785, 0.0225, 0)); crank = pivot('crank', V(0.0025, 0.0213, 0));
-  kid = k.scene; rig.add(kid);
-  kid.rotation.y = -Math.PI / 2;                       // face -X (bike forward)
+  wheelF = pivot('wheel_front', PIV.front); wheelR = pivot('wheel_rear', PIV.rear);
+  drive = buildDrive(bike);
+  kid = k.scene; rig.add(kid); kid.rotation.y = -Math.PI / 2;
   kid.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false; } if (o.isBone) bones[o.name.replace('mixamorig:', '').replace('mixamorig', '')] = o; });
-  kid.traverse(o => { if (o.isSkinnedMesh) { kid.userData.skel = o.skeleton; curlHands(o); } });
+  kid.traverse(o => { if (o.isSkinnedMesh) curlHands(o); });
   rig.updateMatrixWorld(true);
-  // seat the kid: put the hips just above the saddle
   const hipsW = bones.Hips.getWorldPosition(V(0, 0, 0)), seatW = bike.localToWorld(SEAT.clone());
-  kid.userData.offset = seatW.clone().add(V(-0.045, 0.012, 0)).sub(hipsW);
-  kid.position.add(kid.userData.offset);
+  kid.position.add(seatW.clone().add(V(-0.045, 0.012, 0)).sub(hipsW));
   kid.updateMatrixWorld(true);
-  bones.restQ = {}; for (const [n, b] of Object.entries(bones)) if (b.isBone) bones.restQ[n] = b.quaternion.clone();
-  // measure pedals (crank-local) and grips (bike-local) straight from the mesh, then map them to the kid's own left/right
-  const centroid = (root, space, pred) => { const acc = V(0, 0, 0), p = V(0, 0, 0); let n = 0; root.traverse(o => { if (!o.isMesh) return; const pos = o.geometry.attributes.position; for (let i = 0; i < pos.count; i += 3) { p.fromBufferAttribute(pos, i).applyMatrix4(o.matrixWorld); space.worldToLocal(p); if (pred(p)) { acc.add(p); n++; } } }); return acc.divideScalar(Math.max(n, 1)); };
-  bike.updateMatrixWorld(true);
-  const pA = centroid(crank, crank, q => q.z > 0.0078), pB = centroid(crank, crank, q => q.z < -0.0078);
-  const frameObj = bike.getObjectByName('frame');
-  const gA = centroid(frameObj, bike, q => q.y > 0.078 && q.z > 0.016), gB = centroid(frameObj, bike, q => q.y > 0.078 && q.z < -0.016);
-  const leftZ = bones.LeftUpLeg.getWorldPosition(V(0, 0, 0)).z, cz = bones.Hips.getWorldPosition(V(0, 0, 0)).z, leftIsPlus = leftZ > cz;
-  PTS.pedL = leftIsPlus ? pA : pB; PTS.pedR = leftIsPlus ? pB : pA; PTS.gripL = leftIsPlus ? gA : gB; PTS.gripR = leftIsPlus ? gB : gA; PTS.side = leftIsPlus ? 1 : -1;
-  // bind-pose hand frames (finger direction, palm normal) for orienting hands on the grips
-  for (const s of ['Left', 'Right']) { const h = bones[s + 'Hand'], f = bones[s + 'ForeArm'];
-    const fd = h.getWorldPosition(V(0, 0, 0)).sub(f.getWorldPosition(V(0, 0, 0))).normalize();
-    bones['bind' + s] = { q: h.getWorldQuaternion(new THREE.Quaternion()), f: fd, n: V(0, -1, 0) }; }
-  console.log('pts', JSON.stringify(HANDS));
+  bones.restQ = {}; for (const [n, bn] of Object.entries(bones)) if (bn.isBone) bones.restQ[n] = bn.quaternion.clone();
+  // bind-pose foot: orientation + ankle offset from the ball of the foot on the ground
+  const groundY = kid.getWorldPosition(V(0, 0, 0)).y;
+  for (const s of ['Left', 'Right']) {
+    const foot = bones[s + 'Foot'], toe = bones[s + 'ToeBase'];
+    const ball = toe.getWorldPosition(V(0, 0, 0)); ball.y = groundY;
+    FOOT[s] = { q: foot.getWorldQuaternion(new THREE.Quaternion()), off: foot.getWorldPosition(V(0, 0, 0)).sub(ball) };
+    const h = bones[s + 'Hand'], f = bones[s + 'ForeArm'];
+    bones['bind' + s] = { q: h.getWorldQuaternion(new THREE.Quaternion()), f: h.getWorldPosition(V(0, 0, 0)).sub(f.getWorldPosition(V(0, 0, 0))).normalize(), n: V(0, -1, 0) };
+  }
+  PTS.side = bones.LeftUpLeg.getWorldPosition(V(0, 0, 0)).z > bones.Hips.getWorldPosition(V(0, 0, 0)).z ? 1 : -1;  // +1: kid's left is +Z
+  PTS.gripL = PIV.grips.find(g => Math.sign(g.c.z) === PTS.side); PTS.gripR = PIV.grips.find(g => Math.sign(g.c.z) === -PTS.side);
   document.getElementById('load').remove(); ready = true;
 }).catch(e => { document.getElementById('load').textContent = 'Could not load models: ' + e.message; console.error(e); });
 
 // ---- bake a closed grip into the hands (the rig has no finger bones) ----
-const CURL_R = 0.017;           // radius the fingers wrap around (bar + finger thickness), metres
 function curlHands(sm) {
   const g = sm.geometry, sk = sm.skeleton, pos = g.attributes.position, nor = g.attributes.normal, si = g.attributes.skinIndex, sw = g.attributes.skinWeight;
   const P = new Float32Array(pos.count * 3), N = new Float32Array(pos.count * 3), v = V(0, 0, 0), n = V(0, 0, 0);
   for (let i = 0; i < pos.count; i++) { v.fromBufferAttribute(pos, i); P.set([v.x, v.y, v.z], i * 3); n.fromBufferAttribute(nor, i).normalize(); N.set([n.x, n.y, n.z], i * 3); }
   kid.updateMatrixWorld(true);
+  const gripR = PIV.grips[0].r * S;
   for (const side of ['Left', 'Right']) {
     const hi = sk.bones.findIndex(b => b.name.endsWith(side + 'Hand')), hand = sk.bones[hi], fore = hand.parent;
     const toLocal = new THREE.Matrix4().multiplyMatrices(sk.boneInverses[hi], sm.bindMatrix), toAttr = toLocal.clone().invert();
     const nTo = new THREE.Matrix3().getNormalMatrix(toLocal), nBack = new THREE.Matrix3().getNormalMatrix(toAttr);
     const hInv = hand.matrixWorld.clone().invert();
-    const f = fore.getWorldPosition(V(0, 0, 0)).applyMatrix4(hInv).negate().normalize();          // wrist → fingers
-    const nn = V(0, -1, 0).transformDirection(hInv); nn.addScaledVector(f, -nn.dot(f)).normalize(); // palm normal (palms down in bind)
-    const w = V(0, 0, 0).crossVectors(f, nn);
-    const ws = V(0, 0, 0).setFromMatrixScale(hand.matrixWorld).x, CR = CURL_R / ws;   // bone units → metres
-    const wt = i => { let t = 0; for (let k = 0; k < 4; k++) if (si.getComponent(i, k) === hi) t += sw.getComponent(i, k); return t; };
+    const f = fore.getWorldPosition(V(0, 0, 0)).applyMatrix4(hInv).negate().normalize();
+    const nn = V(0, -1, 0).transformDirection(hInv); nn.addScaledVector(f, -nn.dot(f)).normalize();
+    const w = V(0, 0, 0).crossVectors(f, nn), ws = V(0, 0, 0).setFromMatrixScale(hand.matrixWorld).x;
+    const wt = i => { let t = 0; for (let q = 0; q < 4; q++) if (si.getComponent(i, q) === hi) t += sw.getComponent(i, q); return t; };
     let L = 0; const ids = [];
-    for (let i = 0; i < pos.count; i++) { const h = wt(i); if (h < 0.05) continue; v.fromArray(P, i * 3).applyMatrix4(toLocal); const u = v.dot(f); if (u > 0) { ids.push([i, h]); if (h > 0.9) L = Math.max(L, u); } }
+    for (let i = 0; i < pos.count; i++) { const h = wt(i); if (h < 0.05) continue; v.fromArray(P, i * 3).applyMatrix4(toLocal); const uu = v.dot(f); if (uu > 0) { ids.push([i, h]); if (h > 0.9) L = Math.max(L, uu); } }
     const K = L * 0.5;
+    let palm = 0; for (const [i, h] of ids) { if (h < 0.9) continue; v.fromArray(P, i * 3).applyMatrix4(toLocal); const uu = v.dot(f); if (uu > 0.2 * L && uu < K) palm = Math.max(palm, v.dot(nn)); }
+    const CR = palm + (gripR * 1.04) / ws;                    // inner finger surface lands on the grip surface
     for (const [i, h] of ids) {
-      v.fromArray(P, i * 3).applyMatrix4(toLocal); const u = v.dot(f), y = v.dot(nn), x = v.dot(w);
-      if (u <= K) continue;
-      const phi = Math.min(3.4, (u - K) / CR) * Math.min(1, h * 1.2), r = CR - y;
+      v.fromArray(P, i * 3).applyMatrix4(toLocal); const uu = v.dot(f), y = v.dot(nn), x = v.dot(w);
+      if (uu <= K) continue;
+      const phi = Math.min(3.3, (uu - K) / CR) * Math.min(1, h * 1.2), r = CR - y;
       const p2 = V(0, 0, 0).addScaledVector(f, K + r * Math.sin(phi)).addScaledVector(nn, CR - r * Math.cos(phi)).addScaledVector(w, x).applyMatrix4(toAttr);
       P.set([p2.x, p2.y, p2.z], i * 3);
       n.fromArray(N, i * 3).applyMatrix3(nTo).applyAxisAngle(w, -phi).applyMatrix3(nBack).normalize(); N.set([n.x, n.y, n.z], i * 3);
     }
-    HANDS[side] = { K: K * ws, L: L * ws, n: ids.length };
+    HANDS[side] = { K: K * ws, CR: CR * ws, palm: palm * ws };
   }
   g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.BufferAttribute(N, 3));
   g.computeBoundingSphere(); g.computeBoundingBox();
 }
-const HANDS = {};
 
 // ---- IK helpers (world space) ----
-const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _q = new THREE.Quaternion(), _pq = new THREE.Quaternion(), _bq = new THREE.Quaternion();
+const _a = V(0, 0, 0), _b = V(0, 0, 0), _q = new THREE.Quaternion(), _pq = new THREE.Quaternion(), _bq = new THREE.Quaternion();
 function aim(bone, child, target) {
   bone.updateMatrixWorld(true);
   const bw = bone.getWorldPosition(_a.clone()), cw = child.getWorldPosition(_b.clone());
-  const cur = cw.sub(bw).normalize(), des = target.clone().sub(bw).normalize();
-  _q.setFromUnitVectors(cur, des);
+  _q.setFromUnitVectors(cw.sub(bw).normalize(), target.clone().sub(bw).normalize());
   bone.getWorldQuaternion(_bq); bone.parent.getWorldQuaternion(_pq);
-  bone.quaternion.copy(_pq.invert().multiply(_q.multiply(_bq)));
-  bone.updateMatrixWorld(true);
+  bone.quaternion.copy(_pq.invert().multiply(_q.multiply(_bq))); bone.updateMatrixWorld(true);
 }
-function worldRotate(bone, axis, angle) {
-  bone.getWorldQuaternion(_bq); bone.parent.getWorldQuaternion(_pq);
-  const q = new THREE.Quaternion().setFromAxisAngle(axis, angle);
-  bone.quaternion.copy(_pq.invert().multiply(q.multiply(_bq))); bone.updateMatrixWorld(true);
-}
+function setWorldQ(bone, wq) { bone.parent.getWorldQuaternion(_pq); bone.quaternion.copy(_pq.invert().multiply(wq.clone())); bone.updateMatrixWorld(true); }
+function worldRotate(bone, axis, angle) { bone.getWorldQuaternion(_bq); setWorldQ(bone, new THREE.Quaternion().setFromAxisAngle(axis, angle).multiply(_bq)); }
 function twoBone(up, mid, end, target, pole) {
   const A = up.getWorldPosition(V(0, 0, 0)), B = mid.getWorldPosition(V(0, 0, 0)), C = end.getWorldPosition(V(0, 0, 0));
-  const la = A.distanceTo(B), lb = B.distanceTo(C);
-  const toT = target.clone().sub(A); let d = toT.length(); const dir = toT.normalize();
+  const la = A.distanceTo(B), lb = B.distanceTo(C), toT = target.clone().sub(A); let d = toT.length(); const dir = toT.normalize();
   d = Math.min(d, la + lb - 1e-4);
   const p = pole.clone().addScaledVector(dir, -pole.dot(dir)).normalize();
   const a = (la * la + d * d - lb * lb) / (2 * d), h = Math.sqrt(Math.max(0, la * la - a * a));
-  const knee = A.clone().addScaledVector(dir, a).addScaledVector(p, h);
-  aim(up, mid, knee); aim(mid, end, A.clone().addScaledVector(dir, d));
+  aim(up, mid, A.clone().addScaledVector(dir, a).addScaledVector(p, h)); aim(mid, end, A.clone().addScaledVector(dir, d));
 }
 
 // ---- input ----
-let pedaling = false, sideCam = false;
+let pedaling = false, sideCam = false, slow = false;
 const pb = document.getElementById('pedal'), setP = v => { pedaling = v; pb.classList.toggle('on', v); };
 addEventListener('keydown', e => { if (e.code === 'KeyW' || e.code === 'ArrowUp') setP(true); });
 addEventListener('keyup', e => { if (e.code === 'KeyW' || e.code === 'ArrowUp') setP(false); });
 addEventListener('blur', () => setP(false));
 pb.addEventListener('pointerdown', e => { e.preventDefault(); setP(true); });
 ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => pb.addEventListener(ev, () => setP(false)));
-const camBtn = document.getElementById('cam');
-camBtn.addEventListener('click', () => { sideCam = !sideCam; camBtn.setAttribute('aria-pressed', sideCam); });
-// drag to orbit around the rider
-let yaw = 0.75, pitch = 0.22, drag = null, camR = 3.2;
+const tg = (id, fn) => { const b = document.getElementById(id); b.addEventListener('click', () => { const v = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', v); fn(v); }); };
+tg('cam', v => sideCam = v); tg('slow', v => slow = v);
+let yaw = 0.75, pitch = 0.22, camR = 3.2, drag = null;
 addEventListener('pointerdown', e => { if (e.target === renderer.domElement) drag = [e.clientX, e.clientY, yaw, pitch]; });
 addEventListener('pointermove', e => { if (!drag) return; yaw = drag[2] - (e.clientX - drag[0]) * 0.006; pitch = THREE.MathUtils.clamp(drag[3] + (e.clientY - drag[1]) * 0.004, -0.05, 1.2); });
 addEventListener('pointerup', () => drag = null);
+addEventListener('wheel', e => { camR = THREE.MathUtils.clamp(camR * (1 + Math.sign(e.deltaY) * 0.1), 0.6, 8); }, { passive: true });
 
 // ---- loop ----
-let speed = CRUISE, dist = 0, wheelAng = 0, crankAng = 0, cad = 0;
+let speed = CRUISE, dist = 0, crankAng = 0, chainOff = 0, cad = 0;
 const clock = new THREE.Clock(), spdEl = document.getElementById('spd'), stEl = document.getElementById('state');
-const fwd = V(-1, 0, 0), Zax = V(0, 0, 1);
+const Zax = V(0, 0, 1);
 renderer.setAnimationLoop(() => {
-  const dt = Math.min(clock.getDelta(), 0.05), t = clock.elapsedTime;
+  const dt = Math.min(clock.getDelta(), 0.05) * (slow ? 0.25 : 1);
   if (pedaling) speed = Math.min(MAX, speed + 1.6 * dt); else speed += (CRUISE - speed) * Math.min(1, 0.8 * dt);
   dist += speed * dt; rig.position.x = -dist;
   if (ready) {
-    wheelAng += speed * dt / (WHEEL_R * S);
-    wheelF.rotation.z = wheelR.rotation.z = wheelAng;
-    const target = pedaling ? speed / (WHEEL_R * S) / 2.75 : 0;          // 44:16 style gearing
-    cad += (target - cad) * Math.min(1, 5 * dt); crankAng += cad * dt;
-    crank.rotation.z = crankAng;
-    // pose: reset to bind, lean, then IK
+    const wR = PIV.rRear * S, wF = PIV.rFront * S;
+    wheelR.rotation.z += speed * dt / wR; wheelF.rotation.z += speed * dt / wF;
+    // coaster hub: pedalling drives the cog with the wheel; coasting freewheels the cranks
+    const target = pedaling ? (speed / wR) * drive.R2 / drive.R1 : 0;
+    cad += (target - cad) * Math.min(1, 6 * dt);
+    crankAng += cad * dt; chainOff += cad * drive.R1 * dt;
+    drive.crank.rotation.z = crankAng;
+    for (const p of drive.pedals) p.pv.rotation.z = -crankAng;            // pedals stay level
+    if (cad > 1e-4) drive.update(chainOff);
+    // pose
     for (const [n, q] of Object.entries(bones.restQ)) bones[n].quaternion.copy(q);
-    const pump = Math.min(1, cad / 3);
-    bones.Hips.position.y = bones.Hips.position.y;                      // keep seat height
     kid.updateMatrixWorld(true);
+    const pump = Math.min(1, cad / 3);
     worldRotate(bones.Spine, Zax, 0.32 + Math.sin(crankAng * 2) * 0.015 * pump);
     worldRotate(bones.Hips, V(1, 0, 0), Math.sin(crankAng) * 0.03 * pump);
     worldRotate(bones.Head, Zax, -0.22);
-    crank.updateMatrixWorld(true);
-    const pl = crank.localToWorld(PTS.pedL.clone()), pr = crank.localToWorld(PTS.pedR.clone());
-    const ankleUp = V(0, 0.06, 0), back = V(0.025, 0, 0);
-    twoBone(bones.LeftUpLeg, bones.LeftLeg, bones.LeftFoot, pl.add(ankleUp).add(back), V(-1, 0.6, 0.12 * PTS.side));
-    twoBone(bones.RightUpLeg, bones.RightLeg, bones.RightFoot, pr.add(ankleUp).add(back), V(-1, 0.6, -0.12 * PTS.side));
-    const gl = bike.localToWorld(PTS.gripL.clone()), gr = bike.localToWorld(PTS.gripR.clone());
-    for (const [s, g, out] of [['Left', gl, PTS.side], ['Right', gr, -PTS.side]]) {
-      // hand frame wanted on the grip: knuckles forward+outward, palm facing down
-      // overhand grip on a sideways bar: knuckles forward/slightly down, palm toward the bar
-      const f1 = V(-0.94, -0.34, 0).normalize(), n1 = V(0.34, -0.94, 0).normalize();
-      const wrist = g.clone().addScaledVector(f1, -HANDS[s].K).addScaledVector(n1, -CURL_R);
-      twoBone(bones[s + 'Arm'], bones[s + 'ForeArm'], bones[s + 'Hand'], wrist, V(0.5, -1, 0.7 * out));
-      const b = bones['bind' + s], b0 = b.n.clone().addScaledVector(b.f, -b.n.dot(b.f)).normalize();
-      const M0 = new THREE.Matrix4().makeBasis(b.f, b0, new THREE.Vector3().crossVectors(b.f, b0));
-      const M1 = new THREE.Matrix4().makeBasis(f1, n1, new THREE.Vector3().crossVectors(f1, n1));
-      const dq = new THREE.Quaternion().setFromRotationMatrix(M1.multiply(M0.transpose()));
-      const wq = dq.multiply(b.q.clone()), h = bones[s + 'Hand'];
-      h.parent.getWorldQuaternion(_pq); h.quaternion.copy(_pq.invert().multiply(wq)); h.updateMatrixWorld(true);
+    drive.crank.updateMatrixWorld(true);
+    for (const p of drive.pedals) {
+      const s = p.side * PTS.side > 0 ? 'Left' : 'Right';
+      const top = p.pv.localToWorld(V(0, 0.0115, p.center));                  // pedal cage top, mid-pedal
+      const ankle = top.clone().add(FOOT[s].off);
+      twoBone(bones[s + 'UpLeg'], bones[s + 'Leg'], bones[s + 'Foot'], ankle, V(-1, 0.6, (s === 'Left' ? 0.12 : -0.12) * PTS.side));
+      setWorldQ(bones[s + 'Foot'], FOOT[s].q);                                // sole flat on the pedal
+    }
+    for (const [s, gp] of [['Left', PTS.gripL], ['Right', PTS.gripR]]) {
+      const g = bike.localToWorld(gp.c.clone());
+      const a = gp.ax.clone().normalize(); if (a.z < 0) a.negate();
+      const fwd = V(-0.94, -0.34, 0), f1 = fwd.addScaledVector(a, -fwd.dot(a)).normalize(), n1 = V(0, 0, 0).crossVectors(a, f1).normalize();
+      const wrist = g.clone().addScaledVector(f1, -HANDS[s].K).addScaledVector(n1, -HANDS[s].CR);
+      twoBone(bones[s + 'Arm'], bones[s + 'ForeArm'], bones[s + 'Hand'], wrist, V(0.5, -1, (s === 'Left' ? 0.7 : -0.7) * PTS.side));
+      const bd = bones['bind' + s], b0 = bd.n.clone().addScaledVector(bd.f, -bd.n.dot(bd.f)).normalize();
+      const M0 = new THREE.Matrix4().makeBasis(bd.f, b0, V(0, 0, 0).crossVectors(bd.f, b0)), M1 = new THREE.Matrix4().makeBasis(f1, n1, V(0, 0, 0).crossVectors(f1, n1));
+      setWorldQ(bones[s + 'Hand'], new THREE.Quaternion().setFromRotationMatrix(M1.multiply(M0.transpose())).multiply(bd.q.clone()));
     }
   }
   for (const tl of tiles) if (tl.position.x - TILE / 2 > rig.position.x + 25) tl.position.x -= TILE * TILES;
-  // camera
-  const tgt = V(rig.position.x - 0.2, 0.85, rig.position.z);
-  const r = sideCam ? 3.4 : camR, yy = sideCam ? Math.PI / 2 : yaw, pp = sideCam ? 0.1 : pitch;
+  const tgt = V(rig.position.x - 0.2, 0.75, rig.position.z);
+  const r = sideCam ? 3.0 : camR, yy = sideCam ? Math.PI / 2 : yaw, pp = sideCam ? 0.08 : pitch;
   const want = V(tgt.x + Math.cos(yy) * Math.cos(pp) * r, tgt.y + Math.sin(pp) * r, tgt.z + Math.sin(yy) * Math.cos(pp) * r);
-  camera.position.lerp(want, 1 - Math.exp(-8 * dt)); camera.lookAt(tgt);
+  camera.position.lerp(want, 1 - Math.exp(-8 * Math.max(dt, 0.016))); camera.lookAt(tgt);
   sun.position.set(rig.position.x + 4, 8, rig.position.z + 3); sun.target.position.copy(tgt);
   spdEl.textContent = Math.round(speed * 3.6) + ' km/h'; stEl.textContent = pedaling ? 'Pedaling' : 'Coasting';
   renderer.render(scene, camera);
 });
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
-window.__ready = () => ready; window.__view = (y, p, r) => { yaw = y; pitch = p; if (r) camR = r; }; window.__dbg = () => { const w = n => bones[n].getWorldPosition(V(0,0,0)); const la = w('LeftUpLeg').distanceTo(w('LeftLeg')), lb = w('LeftLeg').distanceTo(w('LeftFoot'));
-  crank.updateMatrixWorld(true); const pl = crank.localToWorld((PTS.pedL||PED_L).clone()); const seat = bike.localToWorld(SEAT.clone());
-  return { leg: la + lb, la, lb, hip: w('LeftUpLeg').toArray().map(x=>+x.toFixed(3)), pedal: pl.toArray().map(x=>+x.toFixed(3)), dist: w('LeftUpLeg').distanceTo(pl), seat: seat.toArray().map(x=>+x.toFixed(3)), hips: w('Hips').toArray().map(x=>+x.toFixed(3)), foot: w('LeftFoot').toArray().map(x=>+x.toFixed(3)), toe: w('LeftToeBase').toArray().map(x=>+x.toFixed(3)) }; };
+window.__ready = () => ready; window.__view = (y, p, r) => { yaw = y; pitch = p; if (r) camR = r; };
+window.__dbg = () => ({ hands: HANDS, side: PTS.side });
 }
 </script>
 </body>
