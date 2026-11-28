@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>1983 Kid Character</title>
+<style>
+/* VOICE: character turnaround in a showroom
+   IDEA: a toy-store display case for an original 80s kid
+   PICTURE: the 3D kid fills the screen
+   COLOUR and TYPE: charcoal studio / deep night blue; system UI
+   LAYOUT: full-bleed canvas, one compact control strip at the bottom */
+:root{--ink:#f3f1ec;--glass:rgba(16,18,24,.72);--line:rgba(255,255,255,.12)}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;color:var(--ink);font:15px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif}
+body{background:radial-gradient(120% 90% at 50% 35%,#3a3d44 0%,#1b1d22 55%,#0c0d10 100%);transition:background .6s}
+body.night{background:radial-gradient(120% 90% at 50% 30%,#14204a 0%,#070b1c 55%,#020308 100%)}
+canvas{display:block;position:fixed;inset:0}
+#ui{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:center;background:var(--glass);backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:14px;padding:10px 12px;max-width:calc(100vw - 20px)}
+#ui h1{font-size:14px;font-weight:650;margin:0 6px 0 2px;white-space:nowrap}
+.sw{width:30px;height:30px;border-radius:50%;border:2px solid transparent;cursor:pointer}
+.sw[aria-pressed=true]{border-color:#fff}
+.sep{width:1px;height:26px;background:var(--line)}
+button.t{min-height:36px;padding:0 12px;border-radius:9px;border:1px solid var(--line);background:rgba(255,255,255,.06);color:var(--ink);font:600 13px system-ui;cursor:pointer;user-select:none}
+button.t[aria-pressed=true]{background:#f3f1ec;color:#15171c}
+button:focus-visible{outline:2px solid #ffcf5a;outline-offset:2px}
+#load{position:fixed;inset:0;display:grid;place-items:center;font-weight:600}
+#hint{position:fixed;top:12px;left:50%;transform:translateX(-50%);font-size:12px;opacity:.6;white-space:nowrap}
+@media(max-width:600px){#ui h1,#hint{display:none}}
+</style>
+</head>
+<body>
+<div id="load">Building character…</div>
+<div id="hint">Drag to orbit · scroll to zoom · he follows the camera with his eyes</div>
+<div id="ui">
+  <h1>1983 Kid</h1>
+  <div id="sws" style="display:flex;gap:6px"></div>
+  <div class="sep"></div>
+  <button class="t" id="wave" aria-pressed="false">Wave</button>
+  <button class="t" id="pack" aria-pressed="true">Backpack</button>
+  <button class="t" id="turn" aria-pressed="false">Turntable</button>
+  <button class="t" id="night" aria-pressed="false">Night</button>
+</div>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+{
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
+const TAU = Math.PI * 2;
+let seed = 7; const rnd = () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const kf = (t, keys) => { for (let i = 1; i < keys.length; i++) if (t <= keys[i][0]) { const [t0, a] = keys[i - 1], [t1, b] = keys[i]; return a + (b - a) * sstep(t0, t1, t); } return keys[keys.length - 1][1]; };
+const cap = (t, a = 0.08, b = 0.08) => t < a ? Math.sqrt(Math.max(0, 1 - ((a - t) / a) ** 2)) : t > 1 - b ? Math.sqrt(Math.max(0, 1 - ((t - (1 - b)) / b) ** 2)) : 1;
+
+// ---------------- renderer / scene ----------------
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05;
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+const camera = new THREE.PerspectiveCamera(30, innerWidth / innerHeight, 0.05, 50);
+camera.position.set(1.5, 1.25, 2.7);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0.82, 0); controls.enableDamping = true;
+controls.minDistance = 0.45; controls.maxDistance = 6; controls.maxPolarAngle = Math.PI * 0.52;
+controls.autoRotateSpeed = 0.8;
+
+const hemi = new THREE.HemisphereLight(0xdfe6ff, 0x2a2420, 0.4); scene.add(hemi);
+const key = new THREE.DirectionalLight(0xfff1e2, 2.4); key.position.set(2, 3.5, 3);
+key.castShadow = true; key.shadow.mapSize.set(2048, 2048); key.shadow.bias = -0.0003; key.shadow.normalBias = 0.01;
+Object.assign(key.shadow.camera, { left: -1.2, right: 1.2, top: 2, bottom: -0.4, near: 0.5, far: 10 }); scene.add(key);
+const fill = new THREE.DirectionalLight(0xbcd0ff, 0.6); fill.position.set(-3, 1.5, 2); scene.add(fill);
+const rim = new THREE.DirectionalLight(0xcfe0ff, 1.1); rim.position.set(-2, 2.5, -3); scene.add(rim);
+const moon = new THREE.DirectionalLight(0x6f8cff, 0); moon.position.set(-2, 4, 3); scene.add(moon);
+const fade = document.createElement('canvas'); fade.width = fade.height = 256;
+{ const g = fade.getContext('2d'), gr = g.createRadialGradient(128, 128, 20, 128, 128, 128); gr.addColorStop(0, '#fff'); gr.addColorStop(0.55, '#fff'); gr.addColorStop(1, '#000'); g.fillStyle = gr; g.fillRect(0, 0, 256, 256); }
+const floorMat = new THREE.MeshStandardMaterial({ color: 0x1d1e21, roughness: 0.7, transparent: true, alphaMap: new THREE.CanvasTexture(fade) });
+const floor = new THREE.Mesh(new THREE.CircleGeometry(4, 96), floorMat); floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+
+// ---------------- textures ----------------
+function canvasTex(w, h, draw, repeat) { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; if (repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(...repeat); } return t; }
+const SKIN = '#e2a989';
+const faceTex = canvasTex(1024, 512, (g, W, H) => {
+  g.fillStyle = SKIN; g.fillRect(0, 0, W, H);
+  for (const u of [0.168, 0.332]) { const x = u * W, y = 0.555 * H, gr = g.createRadialGradient(x, y, 0, x, y, 46); gr.addColorStop(0, 'rgba(226,110,100,.45)'); gr.addColorStop(1, 'rgba(226,110,100,0)'); g.fillStyle = gr; g.fillRect(x - 50, y - 50, 100, 100); }
+  for (let i = 0; i < 70; i++) { const u = 0.17 + rnd() * 0.16, v = 0.505 + rnd() * 0.05 + Math.abs(u - 0.25) * 0.2; g.fillStyle = `rgba(150,82,50,${0.25 + rnd() * 0.35})`; g.beginPath(); g.arc(u * W, v * H, 0.8 + rnd() * 1.6, 0, TAU); g.fill(); }
+});
+const irisTex = canvasTex(256, 256, (g, W, H) => {
+  g.fillStyle = '#5b3a1f'; g.fillRect(0, 0, W, H);
+  const gr = g.createLinearGradient(0, 0, 0, H); gr.addColorStop(0, '#050403'); gr.addColorStop(0.34, '#050403'); gr.addColorStop(0.37, '#2e5a3a'); gr.addColorStop(0.6, '#6b8a3c'); gr.addColorStop(0.82, '#7a5228'); gr.addColorStop(0.9, '#2b1a0c'); gr.addColorStop(1, '#120a05');
+  g.fillStyle = gr; g.fillRect(0, 0, W, H);
+  for (let i = 0; i < 160; i++) { const x = rnd() * W; g.strokeStyle = `rgba(${rnd() < 0.5 ? '230,200,120' : '20,30,15'},${0.15 + rnd() * 0.25})`; g.lineWidth = 1 + rnd() * 2; g.beginPath(); g.moveTo(x, H * 0.38); g.lineTo(x + (rnd() - 0.5) * 6, H * 0.86); g.stroke(); }
+});
+const denimTex = canvasTex(256, 256, (g, W, H) => {
+  g.fillStyle = '#3d5d8f'; g.fillRect(0, 0, W, H);
+  for (let i = -W; i < W * 2; i += 3) { g.strokeStyle = `rgba(${rnd() < 0.5 ? '200,215,240' : '20,30,60'},${0.12 + rnd() * 0.12})`; g.lineWidth = 1; g.beginPath(); g.moveTo(i, 0); g.lineTo(i + H, H); g.stroke(); }
+  for (let i = 0; i < 1500; i++) { g.fillStyle = `rgba(255,255,255,${rnd() * 0.08})`; g.fillRect(rnd() * W, rnd() * H, 2, 1); }
+}, [6, 3]);
+const nylonTex = canvasTex(128, 128, (g, W, H) => { g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); for (let y = 0; y < H; y += 2) { g.fillStyle = `rgba(0,0,0,${0.03 + rnd() * 0.03})`; g.fillRect(0, y, W, 1); } }, [12, 6]);
+
+// ---------------- materials ----------------
+const DS = THREE.DoubleSide;
+const M = {
+  face: new THREE.MeshPhysicalMaterial({ map: faceTex, roughness: 0.52, sheen: 0.35, sheenColor: new THREE.Color(0xff9a80), sheenRoughness: 0.5, side: DS }),
+  skin: new THREE.MeshPhysicalMaterial({ color: SKIN, roughness: 0.52, sheen: 0.35, sheenColor: new THREE.Color(0xff9a80), sheenRoughness: 0.5, side: DS }),
+  lip: new THREE.MeshPhysicalMaterial({ color: 0xb85d55, roughness: 0.4, clearcoat: 0.3, side: DS }),
+  dark: new THREE.MeshStandardMaterial({ color: 0x2a1410, roughness: 0.6, side: DS }),
+  sclera: new THREE.MeshPhysicalMaterial({ color: 0xf6f1ec, roughness: 0.25 }),
+  iris: new THREE.MeshStandardMaterial({ map: irisTex, roughness: 0.4 }),
+  cornea: new THREE.MeshPhysicalMaterial({ color: 0xffffff, transparent: true, opacity: 0.12, roughness: 0, clearcoat: 1, specularIntensity: 1, depthWrite: false }),
+  lash: new THREE.MeshStandardMaterial({ color: 0x24160d, roughness: 0.8, side: DS }),
+  hair: new THREE.MeshPhysicalMaterial({ color: 0x5e3a1e, roughness: 0.5, sheen: 0.8, sheenColor: new THREE.Color(0xc89060), sheenRoughness: 0.35, side: DS }),
+  frame: new THREE.MeshPhysicalMaterial({ color: 0x3a2214, roughness: 0.25, clearcoat: 1 }),
+  lens: new THREE.MeshPhysicalMaterial({ color: 0xffffff, transparent: true, opacity: 0.1, roughness: 0, clearcoat: 1, depthWrite: false }),
+  jA: new THREE.MeshPhysicalMaterial({ color: 0x0f6f78, map: nylonTex, roughness: 0.68, sheen: 0.12, sheenColor: new THREE.Color(0xffffff), clearcoat: 0, side: DS }),
+  jB: new THREE.MeshPhysicalMaterial({ color: 0x45246f, map: nylonTex, roughness: 0.68, sheen: 0.12, sheenColor: new THREE.Color(0xffffff), clearcoat: 0, side: DS }),
+  jC: new THREE.MeshPhysicalMaterial({ color: 0xf2efe8, map: nylonTex, roughness: 0.5, side: DS }),
+  rib: new THREE.MeshStandardMaterial({ color: 0x2b1c45, roughness: 0.85, side: DS }),
+  tee: new THREE.MeshStandardMaterial({ color: 0xf0ede6, roughness: 0.9, side: DS }),
+  metal: new THREE.MeshStandardMaterial({ color: 0xcfd2d6, metalness: 1, roughness: 0.25 }),
+  denim: new THREE.MeshStandardMaterial({ map: denimTex, roughness: 0.85, side: DS }),
+  denimDark: new THREE.MeshStandardMaterial({ color: 0x2c4470, map: denimTex, roughness: 0.85, side: DS }),
+  shoe: new THREE.MeshPhysicalMaterial({ color: 0xf3f1ec, roughness: 0.45, clearcoat: 0.3, side: DS }),
+  shoeGray: new THREE.MeshStandardMaterial({ color: 0xc9c7c2, roughness: 0.7, side: DS }),
+  shoeRed: new THREE.MeshPhysicalMaterial({ color: 0xc4202a, roughness: 0.4, clearcoat: 0.4, side: DS }),
+  sole: new THREE.MeshStandardMaterial({ color: 0xc8a57a, roughness: 0.8, side: DS }),
+  pack: new THREE.MeshPhysicalMaterial({ color: 0xb3262c, map: nylonTex, roughness: 0.55, sheen: 0.3, side: DS }),
+  strap: new THREE.MeshStandardMaterial({ color: 0x1d1d22, roughness: 0.8, side: DS }),
+};
+
+// ---------------- loft: elliptical sections swept along a curve ----------------
+function loft(pts, prof, o = {}) {
+  const { seg = 40, rad = 28, hint = V(0, 0, 1), t0 = 0, t1 = 1 } = o;
+  const curve = pts instanceof THREE.Curve ? pts : new THREE.CatmullRomCurve3(pts, false, 'centripetal');
+  const pos = [], uv = [], idx = [];
+  for (let i = 0; i <= seg; i++) {
+    const t = t0 + (t1 - t0) * i / seg, P = curve.getPointAt(t), T = curve.getTangentAt(t);
+    const h = typeof hint === 'function' ? hint(P, t) : hint;
+    const N = h.clone().addScaledVector(T, -h.dot(T)); if (N.lengthSq() < 1e-8) N.set(1, 0, 0); N.normalize();
+    const B = new THREE.Vector3().crossVectors(T, N), p = prof(t), e = p.sq ?? 1;
+    for (let j = 0; j <= rad; j++) {
+      const a = j / rad * TAU, c = Math.cos(a), s = Math.sin(a);
+      const x = p.rx * Math.sign(c) * Math.abs(c) ** e + (p.ox || 0), y = (s >= 0 ? (p.ryTop ?? p.ry) : p.ry) * Math.sign(s) * Math.abs(s) ** e + (p.oy || 0);
+      pos.push(P.x + B.x * x + N.x * y, P.y + B.y * x + N.y * y, P.z + B.z * x + N.z * y); uv.push((t - t0) / (t1 - t0), j / rad);
+    }
+  }
+  for (let i = 0; i < seg; i++) for (let j = 0; j < rad; j++) { const a = i * (rad + 1) + j, b = a + rad + 1; idx.push(a, b, a + 1, b, b + 1, a + 1); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
+  return g;
+}
+const mesh = (g, m) => { const x = new THREE.Mesh(g, m); x.castShadow = x.receiveShadow = true; return x; };
+const joint = (parent, x, y, z) => { const j = new THREE.Group(); j.position.set(x, y, z); parent.add(j); return j; };
+const ell = (r, sx, sy, sz, m, segs = 32) => { const x = mesh(new THREE.SphereGeometry(r, segs, Math.round(segs * 0.75)), m); x.scale.set(sx, sy, sz); return x; };
+
+// ---------------- rig ----------------
+const root = new THREE.Group(); scene.add(root);
+const hips = joint(root, 0, 0.78, 0);
+const spine = joint(hips, 0, 0, 0);
+const neck = joint(spine, 0, 0.335, -0.005);
+const head = joint(neck, 0, 0.055, 0.005);
+const headC = joint(head, 0, 0.148, 0.014); headC.scale.setScalar(1.2);
+const sh = { L: joint(spine, 0.165, 0.29, -0.005), R: joint(spine, -0.165, 0.29, -0.005) };
+const el = { L: joint(sh.L, 0, -0.24, 0), R: joint(sh.R, 0, -0.24, 0) };
+const wr = { L: joint(el.L, 0, -0.215, 0), R: joint(el.R, 0, -0.215, 0) };
+const hp = { L: joint(hips, 0.082, -0.07, 0), R: joint(hips, -0.082, -0.07, 0) };
+const kn = { L: joint(hp.L, 0, -0.31, 0), R: joint(hp.R, 0, -0.31, 0) };
+const an = { L: joint(kn.L, 0, -0.29, 0), R: joint(kn.R, 0, -0.29, 0) };
+
+// ---------------- head ----------------
+const SX = 0.128, SY = 0.14, SZ = 0.132;
+function deform(d) {
+  let { x, y, z } = d, r = 1;
+  const fz = Math.max(0, z);
+  r -= 0.045 * Math.exp(-(((Math.abs(x) - 0.37) ** 2 + (y - 0.09) ** 2) / 0.014)) * fz;     // eye sockets
+  r += 0.05 * Math.exp(-((Math.abs(x) - 0.46) ** 2 / 0.05 + (y + 0.3) ** 2 / 0.035)) * fz;   // cheeks
+  r += 0.025 * Math.exp(-(x * x / 0.08 + (y - 0.27) ** 2 / 0.01)) * fz;                       // brow
+  let X = x * r, Y = y * r, Z = z * r;
+  if (y < 0) { const k = (-y) ** 1.7; X *= 1 - 0.3 * k; Z *= z < 0 ? 1 - 0.5 * k : 1 + 0.04 * k; if (z < 0) Y *= 1 - 0.18 * k * Math.min(1, -z * 1.5); }
+  if (z < 0) Z *= 1.07;
+  if (y > 0.3) Y *= 1.02;
+  return V(X * SX, Y * SY, Z * SZ);
+}
+const front = (u, v) => deform(V(u, v, Math.sqrt(Math.max(0, 1 - u * u - v * v))));
+const headGeo = new THREE.SphereGeometry(1, 128, 96);
+{ const p = headGeo.attributes.position, d = new THREE.Vector3(); for (let i = 0; i < p.count; i++) { d.fromBufferAttribute(p, i).normalize(); const q = deform(d); p.setXYZ(i, q.x, q.y, q.z); } headGeo.computeVertexNormals(); }
+headC.add(mesh(headGeo, M.face));
+
+// eyes
+const eyes = [];
+for (const s of [1, -1]) {
+  const P = front(s * 0.37, 0.09), n = P.clone().normalize();
+  const eye = new THREE.Group(); eye.position.copy(P).addScaledVector(n, -0.012); headC.add(eye);
+  const look = new THREE.Group(); eye.add(look);
+  look.add(mesh(new THREE.SphereGeometry(0.026, 40, 30), M.sclera));
+  const iris = new THREE.Mesh(new THREE.SphereGeometry(0.02605, 40, 12, 0, TAU, 0, 0.58), M.iris); iris.rotation.x = Math.PI / 2; look.add(iris);
+  const cor = new THREE.Mesh(new THREE.SphereGeometry(0.0272, 40, 30), M.cornea); look.add(cor);
+  const lids = [];
+  for (const up of [true, false]) {
+    const g = new THREE.Group(); eye.add(g);
+    const lid = mesh(new THREE.SphereGeometry(0.0282, 40, 16, 0, TAU, 0, Math.PI / 2), M.skin); g.add(lid);
+    const lash = new THREE.Mesh(new THREE.TorusGeometry(0.0284, up ? 0.0016 : 0.0008, 8, 40, Math.PI), M.lash); lash.rotation.x = Math.PI / 2; g.add(lash);
+    if (!up) g.rotation.z = Math.PI;
+    lids.push(g);
+  }
+  eyes.push({ eye, look, up: lids[0], lo: lids[1], s });
+  // eyebrow
+  const bp = [front(s * 0.2, 0.3), front(s * 0.36, 0.34), front(s * 0.52, 0.3)].map(p => p.addScaledVector(p.clone().normalize(), 0.003));
+  headC.add(mesh(loft(bp, t => ({ rx: 0.0075 * (0.6 + 0.4 * Math.sin(Math.PI * t)) * cap(t, 0.15, 0.3), ry: 0.0028 * cap(t, 0.15, 0.3) }), { seg: 20, rad: 12, hint: V(0, 0, 1) }), M.hair));
+}
+// nose
+{ const P = front(0, -0.1), n = P.clone().normalize();
+  const bridge = ell(1, 0.012, 0.03, 0.012, M.face); bridge.position.copy(front(0, 0.0)).addScaledVector(n, 0.0); headC.add(bridge);
+  const tip = ell(1, 0.016, 0.0135, 0.015, M.skin); tip.position.copy(P).addScaledVector(n, 0.006); headC.add(tip);
+  for (const s of [1, -1]) { const w = ell(1, 0.01, 0.009, 0.011, M.skin); w.position.copy(P).add(V(s * 0.013, -0.004, -0.002)); headC.add(w);
+    const ns = ell(1, 0.004, 0.0025, 0.004, M.dark); ns.position.copy(P).add(V(s * 0.0085, -0.011, 0.004)); headC.add(ns); }
+}
+// mouth: friendly closed smile
+{ const sm = [-0.22, -0.11, 0, 0.11, 0.22].map(u => { const p = front(u, -0.42 - 0.07 * (1 - (u / 0.22) ** 2)); return p.addScaledVector(p.clone().normalize(), 0.001); });
+  sm[0].y += 0.004; sm[4].y += 0.004;
+  headC.add(mesh(loft(sm, t => ({ rx: 0.0024 * cap(t, 0.1, 0.1), ry: 0.0024 * cap(t, 0.1, 0.1) }), { seg: 30, rad: 10 }), M.dark));
+  const lo = [-0.14, 0, 0.14].map(u => { const p = front(u, -0.53 - 0.012 * (1 - (u / 0.14) ** 2)); return p.addScaledVector(p.clone().normalize(), -0.001); });
+  headC.add(mesh(loft(lo, t => ({ rx: 0.0032 * cap(t, 0.35, 0.35), ry: 0.0045 * cap(t, 0.35, 0.35) }), { seg: 20, rad: 12, hint: V(0, 1, 0) }), M.lip));
+  
+}
+// ears
+for (const s of [1, -1]) {
+  const P = deform(V(s * 0.985, 0.0, -0.17).normalize());
+  const ear = new THREE.Group(); ear.position.copy(P).add(V(s * 0.004, 0, 0)); ear.rotation.y = s * 0.35; headC.add(ear);
+  ear.add(ell(1, 0.012, 0.034, 0.024, M.skin));
+  const inner = ell(1, 0.006, 0.022, 0.014, M.lip); inner.position.set(s * 0.007, -0.002, 0.002); inner.material = new THREE.MeshPhysicalMaterial({ color: 0xc98670, roughness: 0.6 }); ear.add(inner);
+}
+
+// hair: cap + swept clumps
+{
+  const hairline = d => kf(Math.abs(Math.atan2(d.x, d.z)), [[0, 0.5], [0.55, 0.44], [1.05, 0.2], [1.4, -0.02], [1.6, 0.16], [1.95, 0.16], [2.3, -0.4], [2.7, -0.7], [Math.PI, -0.78]]);
+  const capG = new THREE.SphereGeometry(1, 192, 144), p = capG.attributes.position, keep = [], d = new THREE.Vector3(), inside = [];
+  for (let i = 0; i < p.count; i++) { d.fromBufferAttribute(p, i).normalize(); inside.push(d.y > hairline(d) - 0.02); const q = deform(d).multiplyScalar(1.03); p.setXYZ(i, q.x, q.y, q.z); }
+  const id = capG.index.array; for (let i = 0; i < id.length; i += 3) if (inside[id[i]] && inside[id[i + 1]] && inside[id[i + 2]]) keep.push(id[i], id[i + 1], id[i + 2]);
+  capG.setIndex(keep); capG.computeVertexNormals();
+  const strands = [];
+  const capMesh = mesh(capG, new THREE.MeshPhysicalMaterial({ color: 0x4a2c15, roughness: 0.75, sheen: 0.2, sheenColor: new THREE.Color(0x7a5030), sheenRoughness: 0.5, side: DS })); headC.add(capMesh);
+  const crown = V(-0.15, 0.75, -0.62).normalize();
+  for (let n = 0; n < 900; n++) {
+    let dir; do { dir = V(rnd() * 2 - 1, rnd() * 2 - 1, rnd() * 2 - 1); } while (dir.lengthSq() > 1 || dir.lengthSq() < 0.05); dir.normalize();
+    const hl = hairline(dir); if (dir.y < hl + 0.03) { n--; continue; }
+    let flow = dir.clone().sub(crown); flow.addScaledVector(dir, -flow.dot(dir));
+    if (flow.lengthSq() < 1e-4) flow = V(rnd() - 0.5, 0, rnd() - 0.5);
+    flow.normalize();
+    if (dir.z > 0.2) flow.add(V(0.9, -0.2, 0.3)).normalize();          // fringe sweeps to his left
+    if (Math.abs(dir.x) > 0.6 && dir.z < 0.4) flow.add(V(0, -0.6, 0));    // sides fall
+    const len = 0.2 + rnd() * 0.16, pts = [], cur = dir.clone(), steps = 4;
+    const crownD = dir.distanceTo(crown);
+    for (let k = 0; k <= steps; k++) {
+      const lift = 1.032 + 0.035 * Math.sin(Math.PI * k / steps) * (crownD < 0.4 ? 1.8 : 1) + (k === steps ? -0.006 : 0);
+      pts.push(deform(cur).multiplyScalar(lift));
+      flow.add(V((rnd() - 0.5) * 0.22, (rnd() - 0.5) * 0.12, (rnd() - 0.5) * 0.22)); flow.addScaledVector(cur, -flow.dot(cur)).normalize();
+      cur.addScaledVector(flow, len / steps).normalize();
+    }
+    const w = 0.007 + rnd() * 0.005;
+    strands.push(loft(pts, t => ({ rx: w * (1 - t) ** 0.8 * cap(t, 0.1, 0), ry: 0.0032 * (1 - t) ** 0.6 * cap(t, 0.1, 0) + 0.0004 }), { seg: 10, rad: 6, hint: P => P.clone().normalize() }));
+  }
+  headC.add(mesh(mergeGeometries(strands), M.hair));
+}
+
+// glasses
+{
+  const g = new THREE.Group(); headC.add(g);
+  for (const e of eyes) {
+    const c = e.eye.position.clone().add(V(0, 0.002, 0.036)); c.x = e.s * Math.max(Math.abs(c.x), 0.047);
+    const rim = mesh(new THREE.TorusGeometry(0.031, 0.0028, 12, 64), M.frame); rim.position.copy(c); rim.rotation.y = e.s * 0.08; g.add(rim);
+    const lens = new THREE.Mesh(new THREE.CircleGeometry(0.031, 48), M.lens); lens.position.copy(c); lens.rotation.y = e.s * 0.08; g.add(lens);
+    const t0 = c.clone().add(V(e.s * 0.031, 0.004, -0.002));
+    g.add(mesh(loft([t0, V(e.s * 0.118, c.y + 0.006, c.z - 0.045), V(e.s * 0.126, c.y + 0.002, -0.02), V(e.s * 0.124, c.y - 0.02, -0.05)], () => ({ rx: 0.0022, ry: 0.0035 }), { seg: 24, rad: 10, hint: V(0, 1, 0) }), M.frame));
+    e.glassC = c;
+  }
+  const [a, b] = eyes.map(e => e.glassC);
+  g.add(mesh(loft([a.clone().add(V(-0.029, 0.008, 0)), V(0, a.y + 0.014, a.z + 0.006), b.clone().add(V(0.029, 0.008, 0))], () => ({ rx: 0.0026, ry: 0.0026 }), { seg: 20, rad: 10 }), M.frame));
+  for (const e of eyes) { const pad = ell(1, 0.002, 0.006, 0.004, M.lens); pad.position.copy(e.glassC).add(V(-e.s * 0.026, -0.012, -0.012)); g.add(pad); }
+}
+
+// neck
+neck.add(mesh(loft([V(0, -0.04, 0), V(0, 0.12, 0.004)], t => ({ rx: 0.052, ry: 0.05 }), { seg: 8, rad: 28 }), M.skin));
+
+// ---------------- jacket / torso ----------------
+const torsoCurve = new THREE.CatmullRomCurve3([V(0, -0.03, 0.004), V(0, 0.12, 0.006), V(0, 0.26, 0), V(0, 0.36, -0.012)]);
+const torsoProf = t => ({ rx: kf(t, [[0, 0.158], [0.3, 0.152], [0.62, 0.168], [0.82, 0.168], [0.93, 0.13], [1, 0.07]]), ry: kf(t, [[0, 0.118], [0.3, 0.112], [0.6, 0.122], [0.85, 0.105], [1, 0.062]]), sq: kf(t, [[0, 0.95], [0.8, 0.85], [1, 1]]) });
+spine.add(mesh(loft(torsoCurve, torsoProf, { seg: 24, rad: 48, t0: 0, t1: 0.4 }), M.jB));
+spine.add(mesh(loft(torsoCurve, t => { const p = torsoProf(t); p.rx += 0.0015; p.ry += 0.0015; return p; }, { seg: 6, rad: 48, t0: 0.4, t1: 0.47 }), M.jC));
+spine.add(mesh(loft(torsoCurve, torsoProf, { seg: 36, rad: 48, t0: 0.47, t1: 1 }), M.jA));
+spine.add(mesh(loft([V(0, -0.055, 0.004), V(0, -0.02, 0.004)], () => ({ rx: 0.162, ry: 0.122, sq: 0.95 }), { seg: 4, rad: 48 }), M.rib));
+spine.add(mesh(loft([V(0, 0.325, -0.012), V(0, 0.39, -0.008)], t => ({ rx: 0.066 + 0.006 * t, ry: 0.062 + 0.006 * t }), { seg: 4, rad: 36 }), M.jA));
+spine.add(mesh(loft([V(0, 0.33, -0.01), V(0, 0.36, -0.01)], () => ({ rx: 0.058, ry: 0.055 }), { seg: 2, rad: 36 }), M.tee));
+{ // zipper down the front
+  const zp = []; for (let i = 0; i <= 12; i++) { const t = i / 12 * 0.97; const P = torsoCurve.getPointAt(t); zp.push(V(0, P.y, P.z + torsoProf(t).ry + 0.0015)); }
+  zp.push(V(0, 0.39, 0.068));
+  spine.add(mesh(loft(zp, () => ({ rx: 0.0045, ry: 0.0012 }), { seg: 60, rad: 8, hint: V(0, 0, 1) }), M.metal));
+  const pull = mesh(new RoundedBoxGeometry(0.012, 0.024, 0.003, 2, 0.0012), M.metal); pull.position.set(0, 0.355, 0.07); pull.rotation.x = -0.25; spine.add(pull);
+  // side pockets: welt seams
+  for (const s of [1, -1]) spine.add(mesh(loft([V(s * 0.07, 0.04, 0.122), V(s * 0.115, 0.1, 0.112)], () => ({ rx: 0.0022, ry: 0.0022 }), { seg: 6, rad: 8 }), M.rib));
+}
+
+// ---------------- arms ----------------
+function arm(side, j) {
+  const s = side === 'L' ? 1 : -1;
+  j.sh.add(mesh(new THREE.SphereGeometry(0.05, 32, 24), M.jA));
+  j.sh.add(mesh(loft([V(0, 0.01, 0), V(0, -0.12, 0.004), V(0, -0.25, 0)], t => ({ rx: kf(t, [[0, 0.053], [0.5, 0.051], [1, 0.048]]), ry: kf(t, [[0, 0.053], [0.5, 0.052], [1, 0.048]]) }), { seg: 16, rad: 32 }), M.jA));
+  j.el.add(mesh(new THREE.SphereGeometry(0.048, 28, 20), M.jA));
+  j.el.add(mesh(loft([V(0, 0.01, 0), V(0, -0.18, 0.004)], t => ({ rx: kf(t, [[0, 0.048], [0.7, 0.046], [1, 0.043]]), ry: kf(t, [[0, 0.048], [1, 0.044]]) }), { seg: 14, rad: 32 }), M.jA));
+  j.el.add(mesh(loft([V(0, -0.13, 0.003), V(0, -0.152, 0.003)], () => ({ rx: 0.0465, ry: 0.0465 }), { seg: 2, rad: 32 }), M.jB));
+  j.el.add(mesh(loft([V(0, -0.175, 0.003), V(0, -0.218, 0.002)], t => ({ rx: 0.04 - 0.004 * t, ry: 0.039 - 0.004 * t }), { seg: 4, rad: 32 }), M.rib));
+  // hand
+  const h = new THREE.Group(); h.scale.setScalar(1.12); j.wr.add(h);
+  h.add(mesh(loft([V(0, 0.01, 0), V(0, -0.025, 0)], () => ({ rx: 0.026, ry: 0.024 }), { seg: 4, rad: 24 }), M.skin));
+  const palm = ell(1, 0.022, 0.045, 0.04, M.skin); palm.position.set(0, -0.045, 0.002); h.add(palm);
+  [[-0.024, 0.048], [-0.008, 0.054], [0.008, 0.052], [0.023, 0.043]].forEach(([z, L], i) => {
+    const b = V(-s * 0.002, -0.08, z), pts = [b, b.clone().add(V(-s * 0.006, -L * 0.45, z * 0.08)), b.clone().add(V(-s * 0.018, -L * 0.85, z * 0.12)), b.clone().add(V(-s * 0.03, -L, z * 0.12))];
+    h.add(mesh(loft(pts, t => ({ rx: (0.0085 - 0.0015 * t) * cap(t, 0, 0.2), ry: (0.0085 - 0.0015 * t) * cap(t, 0, 0.2) }), { seg: 12, rad: 14 }), M.skin));
+  });
+  const tb = V(-s * 0.012, -0.045, 0.034);
+  h.add(mesh(loft([tb, tb.clone().add(V(-s * 0.012, -0.022, 0.012)), tb.clone().add(V(-s * 0.022, -0.042, 0.012))], t => ({ rx: 0.0095 * cap(t, 0, 0.25), ry: 0.0095 * cap(t, 0, 0.25) }), { seg: 12, rad: 14 }), M.skin));
+  return h;
+}
+const hands = { L: arm('L', { sh: sh.L, el: el.L, wr: wr.L }), R: arm('R', { sh: sh.R, el: el.R, wr: wr.R }) };
+
+// ---------------- jeans + shoes ----------------
+hips.add(mesh(loft([V(0, -0.15, 0), V(0, -0.02, 0.004)], t => ({ rx: 0.148, ry: 0.108, sq: 0.9 }), { seg: 6, rad: 40 }), M.denim));
+for (const side of ['L', 'R']) {
+  const s = side === 'L' ? 1 : -1;
+  hp[side].add(mesh(new THREE.SphereGeometry(0.074, 28, 20), M.denim));
+  hp[side].add(mesh(loft([V(0, 0.02, 0), V(s * 0.004, -0.155, 0.004), V(0, -0.32, 0)], t => ({ rx: kf(t, [[0, 0.075], [0.5, 0.066], [1, 0.058]]), ry: kf(t, [[0, 0.078], [0.5, 0.068], [1, 0.058]]) }), { seg: 18, rad: 32 }), M.denim));
+  kn[side].add(mesh(new THREE.SphereGeometry(0.058, 28, 20), M.denim));
+  kn[side].add(mesh(loft([V(0, 0.01, 0), V(0, -0.25, -0.004)], t => ({ rx: kf(t, [[0, 0.058], [1, 0.056]]), ry: kf(t, [[0, 0.058], [1, 0.055]]) }), { seg: 14, rad: 32 }), M.denim));
+  kn[side].add(mesh(loft([V(0, -0.235, -0.004), V(0, -0.28, -0.004)], t => ({ rx: 0.062, ry: 0.061 }), { seg: 3, rad: 32 }), M.denimDark));
+  // high-top sneaker in ankle space; sole bottom sits at world y=0
+  const a = an[side], by = -0.11 + 0.002;
+  const foot = new THREE.CatmullRomCurve3([V(0, by + 0.045, -0.07), V(0, by + 0.05, 0.0), V(0, by + 0.04, 0.09), V(0, by + 0.032, 0.16), V(0, by + 0.03, 0.19)]);
+  const fp = t => ({ rx: kf(t, [[0, 0.042], [0.35, 0.046], [0.75, 0.05], [1, 0.045]]) * cap(t, 0.06, 0.12), ry: kf(t, [[0, 0.045], [0.4, 0.05], [0.8, 0.032], [1, 0.026]]) * cap(t, 0.06, 0.12), ryTop: kf(t, [[0, 0.05], [0.4, 0.06], [0.75, 0.035], [1, 0.026]]) * cap(t, 0.06, 0.12), sq: 0.8 });
+  a.add(mesh(loft(foot, fp, { seg: 40, rad: 36, hint: V(0, 1, 0), t0: 0, t1: 0.7 }), M.shoe));
+  a.add(mesh(loft(foot, t => { const p = fp(t); p.rx += 0.001; p.ry += 0.001; p.ryTop += 0.001; return p; }, { seg: 20, rad: 36, hint: V(0, 1, 0), t0: 0.7, t1: 1 }), M.shoeGray));
+  a.add(mesh(loft([V(0, by + 0.01, -0.02), V(0, by + 0.07, -0.02), V(0, by + 0.135, -0.01)], t => ({ rx: 0.05 - 0.004 * t, ry: 0.056 - 0.004 * t }), { seg: 8, rad: 32 }), M.shoe));
+  a.add(mesh(loft([V(0, by + 0.135, -0.01), V(0, by + 0.15, -0.008)], () => ({ rx: 0.048, ry: 0.054 }), { seg: 2, rad: 32 }), M.shoeRed));
+  // side stripe panel
+  for (const ss of [1, -1]) a.add(mesh(loft([V(ss * 0.047, by + 0.028, -0.045), V(ss * 0.051, by + 0.05, 0.03), V(ss * 0.049, by + 0.072, 0.085)], t => ({ rx: 0.0016, ry: 0.009 * cap(t, 0.15, 0.15) }), { seg: 16, rad: 10, hint: V(0, 1, 0) }), M.shoeRed));
+  // sole + toe bumper
+  const soleC = new THREE.CatmullRomCurve3([V(0, by + 0.008, -0.075), V(0, by + 0.008, 0.05), V(0, by + 0.01, 0.2)]);
+  a.add(mesh(loft(soleC, t => ({ rx: kf(t, [[0, 0.047], [0.5, 0.05], [0.85, 0.053], [1, 0.045]]) * cap(t, 0.06, 0.08), ry: 0.011 * cap(t, 0.04, 0.06), sq: 0.5 }), { seg: 30, rad: 28, hint: V(0, 1, 0) }), M.sole));
+  // laces
+  for (let i = 0; i < 6; i++) { const z = 0.1 - i * 0.022, y = by + 0.065 + i * 0.013; const l = mesh(new RoundedBoxGeometry(0.05, 0.004, 0.006, 1, 0.0018), M.tee); l.position.set(0, y + (i > 3 ? 0.012 : 0), z - (i > 3 ? 0.01 : 0)); l.rotation.x = -0.6 - i * 0.12; a.add(l); }
+}
+
+// ---------------- backpack ----------------
+const pack = new THREE.Group(); spine.add(pack);
+{
+  const body = mesh(new RoundedBoxGeometry(0.25, 0.3, 0.1, 6, 0.04), M.pack); body.position.set(0, 0.17, -0.175); pack.add(body);
+  const pocket = mesh(new RoundedBoxGeometry(0.19, 0.13, 0.045, 5, 0.02), M.pack); pocket.position.set(0, 0.095, -0.235); pack.add(pocket);
+  pack.add(mesh(loft([V(-0.085, 0.16, -0.258), V(0.085, 0.16, -0.258)], () => ({ rx: 0.003, ry: 0.0015 }), { seg: 4, rad: 8, hint: V(0, 0, -1) }), M.metal));
+  const topH = mesh(new THREE.TorusGeometry(0.03, 0.006, 10, 24, Math.PI), M.strap); topH.position.set(0, 0.32, -0.16); pack.add(topH);
+  for (const s of [1, -1]) {
+    const pts = [V(s * 0.07, 0.29, -0.13), V(s * 0.085, 0.36, -0.07), V(s * 0.09, 0.365, 0.04), V(s * 0.098, 0.26, 0.126), V(s * 0.11, 0.13, 0.12), V(s * 0.145, 0.05, 0.03), V(s * 0.1, 0.05, -0.13)];
+    pack.add(mesh(loft(pts, () => ({ rx: 0.019, ry: 0.0045 }), { seg: 60, rad: 12, hint: P => V(P.x, 0, P.z).normalize() }), M.strap));
+  }
+}
+
+// ---------------- rest pose ----------------
+sh.L.rotation.z = 0.1; sh.R.rotation.z = -0.1;
+el.L.rotation.x = el.R.rotation.x = -0.28;
+wr.L.rotation.y = 0.15; wr.R.rotation.y = -0.15;
+hp.L.rotation.z = 0.02; hp.R.rotation.z = -0.02;
+document.getElementById('load').remove();
+
+// ---------------- UI ----------------
+const palettes = [['Teal / grape', 0x14808a, 0x4b2a7a, 0x2b1c45], ['Cherry / navy', 0xb8202a, 0x1d2a5a, 0x151d3a], ['Mustard / royal', 0xd9a21b, 0x1f4fa8, 0x183a78], ['Mint / coral', 0x6fc7a8, 0xe0614f, 0x8a3326]];
+const swBox = document.getElementById('sws');
+swBox.innerHTML = palettes.map(([n, a, b], i) => `<button class="sw" aria-label="${n}" title="${n}" aria-pressed="${i === 0}" data-i="${i}" style="background:linear-gradient(180deg,#${a.toString(16).padStart(6, '0')} 50%,#${b.toString(16).padStart(6, '0')} 50%)"></button>`).join('');
+swBox.addEventListener('click', e => { const b = e.target.closest('.sw'); if (!b) return; const [, a, c, r] = palettes[+b.dataset.i]; M.jA.color.setHex(a); M.jB.color.setHex(c); M.rib.color.setHex(r); swBox.querySelectorAll('.sw').forEach(x => x.setAttribute('aria-pressed', x === b)); });
+const tog = (id, fn) => { const b = document.getElementById(id); b.addEventListener('click', () => { const v = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', v); fn(v); }); };
+let waving = false, night = false;
+tog('wave', v => waving = v);
+tog('pack', v => pack.visible = v);
+tog('turn', v => controls.autoRotate = v);
+tog('night', v => {
+  night = v; document.body.classList.toggle('night', v);
+  scene.environmentIntensity = v ? 0.2 : 1; key.intensity = v ? 0.35 : 2.4; key.color.setHex(v ? 0xffd9a0 : 0xfff1e2);
+  fill.intensity = v ? 0 : 0.6; hemi.intensity = v ? 0.12 : 0.4; moon.intensity = v ? 1.2 : 0;
+  rim.intensity = v ? 2.2 : 1.1; rim.color.setHex(v ? 0xff2a3a : 0xcfe0ff);
+});
+
+// ---------------- animation ----------------
+const clock = new THREE.Clock(); let t = 0, waveW = 0, nextBlink = 1.5, blink = 0;
+const camLocal = new THREE.Vector3(), tmp = new THREE.Vector3();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05); t += dt;
+  // breathing + weight shift
+  spine.rotation.x = Math.sin(t * 1.6) * 0.012; spine.scale.set(1 + Math.sin(t * 1.6) * 0.006, 1, 1 + Math.sin(t * 1.6) * 0.01);
+  hips.position.x = Math.sin(t * 0.45) * 0.012; hips.rotation.z = Math.sin(t * 0.45) * 0.015;
+  hp.L.rotation.z = 0.02 - hips.rotation.z; hp.R.rotation.z = -0.02 - hips.rotation.z;
+  neck.rotation.z = -hips.rotation.z * 0.8;
+  // head drifts toward camera, a little lazily
+  head.updateWorldMatrix(true, false);
+  camLocal.copy(camera.position); neck.worldToLocal(camLocal);
+  const yaw = THREE.MathUtils.clamp(Math.atan2(camLocal.x, camLocal.z), -0.6, 0.6) * 0.55 + Math.sin(t * 0.37) * 0.08;
+  const pitch = THREE.MathUtils.clamp(-Math.atan2(camLocal.y - 0.2, Math.hypot(camLocal.x, camLocal.z)), -0.35, 0.3) * 0.5;
+  head.rotation.y += (yaw - head.rotation.y) * Math.min(1, dt * 2.5); head.rotation.x += (pitch - head.rotation.x) * Math.min(1, dt * 2.5);
+  // eyes look at camera
+  for (const e of eyes) { e.look.lookAt(camera.position); const q = e.look.quaternion; const ang = 2 * Math.acos(Math.min(1, Math.abs(q.w))); if (ang > 0.7) e.look.quaternion.slerp(new THREE.Quaternion(), 1 - 0.7 / ang); }
+  // blink
+  nextBlink -= dt; if (nextBlink < 0) { blink = 0.16; nextBlink = 2 + Math.random() * 3.5; }
+  blink = Math.max(0, blink - dt); const b = blink > 0 ? Math.sin((1 - blink / 0.16) * Math.PI) : 0;
+  for (const e of eyes) { e.up.rotation.x = THREE.MathUtils.lerp(-0.72, 1.38, b); e.lo.rotation.x = THREE.MathUtils.lerp(0.95, 0.35, b * 0.6); }
+  // wave (his right arm)
+  waveW += ((waving ? 1 : 0) - waveW) * Math.min(1, dt * 4);
+  sh.R.rotation.z = THREE.MathUtils.lerp(-0.1, -1.4, waveW); sh.R.rotation.x = THREE.MathUtils.lerp(0, -0.25, waveW);
+  el.R.rotation.x = THREE.MathUtils.lerp(-0.28, 0, waveW);
+  el.R.rotation.z = THREE.MathUtils.lerp(0, -1.6 + Math.sin(t * 7) * 0.3, waveW);
+  wr.R.rotation.y = THREE.MathUtils.lerp(-0.15, -1.4, waveW);
+  sh.L.rotation.z = 0.1 + Math.sin(t * 1.6) * 0.008;
+  controls.update(); renderer.render(scene, camera);
+});
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+window.__ready = true; window.__cam = camera; window.__ctl = controls;
+}
+</script>
+</body>
+</html>
