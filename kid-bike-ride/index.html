@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kid Bike Ride</title>
+<style>
+/* VOICE: playful game prototype
+   IDEA: a quiet suburban road at golden hour
+   PICTURE: the 3D scene fills the screen
+   COLOUR and TYPE: sky blue / asphalt / grass; system UI
+   LAYOUT: full-bleed canvas, small HUD top-left, pedal button bottom-right */
+html,body{margin:0;height:100%;overflow:hidden;background:#9fd3ee;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+canvas{display:block}
+#hud{position:fixed;top:12px;left:12px;background:rgba(14,22,32,.74);color:#fff;padding:10px 14px;border-radius:12px;font-size:14px;line-height:1.5;pointer-events:none}
+#spd{font-size:28px;font-weight:700}
+#hud b{background:#fff;color:#123;border-radius:4px;padding:0 6px}
+#ctl{position:fixed;right:14px;bottom:14px;display:flex;gap:10px;align-items:center}
+#pedal{width:96px;height:96px;border-radius:50%;border:0;background:#ffcf33;color:#123;font:700 16px system-ui;box-shadow:0 4px 0 #b98d00;touch-action:none;user-select:none;cursor:pointer}
+#pedal.on{transform:translateY(3px);box-shadow:0 1px 0 #b98d00}
+.t{min-height:40px;padding:0 12px;border-radius:10px;border:0;background:rgba(14,22,32,.74);color:#fff;font:600 13px system-ui;cursor:pointer}
+.t[aria-pressed=true]{background:#fff;color:#123}
+#load{position:fixed;inset:0;display:grid;place-items:center;color:#123;font:600 18px system-ui;background:#9fd3ee}
+#cred{position:fixed;left:12px;bottom:10px;font-size:12px;color:#123;opacity:.75}
+</style>
+</head>
+<body>
+<div id="load">Loading models…</div>
+<div id="hud"><div id="spd">0 km/h</div><div id="state">Coasting</div><div>Hold <b>W</b> to pedal · drag to look</div></div>
+<div id="ctl"><button class="t" id="cam" aria-pressed="false">Side cam</button><button id="pedal" aria-label="Pedal">PEDAL</button></div>
+<div id="cred">Models created with Meshy – CC BY 4.0</div>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+{
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
+// ---- measured points on the bike (raw glTF units, before scaling) ----
+const S = 9.0;                                     // raw → metres (16" kid's bike, sized to the rider)
+const SEAT = V(0.019, 0.0645, 0);
+const GRIP_L = V(-0.0202, 0.0933, -0.0207), GRIP_R = V(-0.0218, 0.0881, 0.0241);
+const PED_L = V(-0.00491, -0.00873, -0.01032), PED_R = V(-0.00069, 0.01198, 0.01015); // crank-local
+const WHEEL_R = 0.0228;
+const CRUISE = 4.0, MAX = 7.0;                     // m/s
+
+// ---- renderer / scene ----
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x9fd3ee);
+scene.fog = new THREE.Fog(0x9fd3ee, 35, 130);
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
+scene.environmentIntensity = 0.6;
+const camera = new THREE.PerspectiveCamera(42, innerWidth / innerHeight, 0.05, 300);
+scene.add(new THREE.HemisphereLight(0xdfefff, 0x6a8a4a, 1.1));
+const sun = new THREE.DirectionalLight(0xfff0d8, 2.6);
+sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.02;
+Object.assign(sun.shadow.camera, { left: -3, right: 3, top: 3, bottom: -3, near: 1, far: 30 });
+scene.add(sun, sun.target);
+
+// ---- road (tiles along -X, recycled) ----
+const TILE = 40, TILES = 6, tiles = [];
+const mat = c => new THREE.MeshStandardMaterial({ color: c, roughness: 0.95 });
+const grassM = mat(0x6cae4a), roadM = mat(0x3b4046), lineM = mat(0xf2f2f2), dashM = mat(0xf3c93c), curbM = mat(0xc9c4b8), postM = mat(0xe8e2d0);
+function tile() {
+  const g = new THREE.Group(), plane = (w, d, m, y) => { const p = new THREE.Mesh(new THREE.PlaneGeometry(w, d), m); p.rotation.x = -Math.PI / 2; p.position.y = y; p.receiveShadow = true; return p; };
+  g.add(plane(TILE, 90, grassM, 0));
+  g.add(plane(TILE, 7, roadM, 0.005));
+  for (const z of [-3.35, 3.35]) { const l = plane(TILE, 0.14, lineM, 0.01); l.position.z = z; g.add(l); }
+  for (let x = -TILE / 2 + 2; x < TILE / 2; x += 5) { const d = plane(2.5, 0.16, dashM, 0.01); d.position.x = x; g.add(d); }
+  for (const z of [-3.6, 3.6]) { const c = new THREE.Mesh(new THREE.BoxGeometry(TILE, 0.12, 0.3), curbM); c.position.set(0, 0.06, z); c.receiveShadow = true; g.add(c); }
+  for (let x = -TILE / 2; x < TILE / 2; x += 8) for (const z of [-5, 5]) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.15, 1, 0.15), postM); p.position.set(x, 0.5, z); p.castShadow = true; g.add(p); }
+  return g;
+}
+for (let i = 0; i < TILES; i++) { const t = tile(); t.position.x = -TILE * i + TILE; scene.add(t); tiles.push(t); }
+
+// ---- load ----
+const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
+const parse = url => loader.loadAsync(url);
+const rig = new THREE.Group(); rig.position.z = 1.7; scene.add(rig);   // moves along -X in the right lane
+let bike, wheelF, wheelR, crank, kid, bones = {}, ready = false;
+
+Promise.all([parse('models/bike.glb'), parse('models/kid.glb')]).then(([b, k]) => {
+  bike = b.scene; bike.scale.setScalar(S); rig.add(bike);
+  bike.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+  wheelF = bike.getObjectByName('wheel_front'); wheelR = bike.getObjectByName('wheel_rear'); crank = bike.getObjectByName('crank');
+  kid = k.scene; rig.add(kid);
+  kid.rotation.y = -Math.PI / 2;                       // face -X (bike forward)
+  kid.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false; } if (o.isBone) bones[o.name.replace('mixamorig:', '').replace('mixamorig', '')] = o; });
+  kid.traverse(o => { if (o.isSkinnedMesh) kid.userData.skel = o.skeleton; });
+  rig.updateMatrixWorld(true);
+  // seat the kid: put the hips just above the saddle
+  const hipsW = bones.Hips.getWorldPosition(V(0, 0, 0)), seatW = bike.localToWorld(SEAT.clone());
+  kid.userData.offset = seatW.clone().add(V(-0.045, 0.012, 0)).sub(hipsW);
+  kid.position.add(kid.userData.offset);
+  kid.updateMatrixWorld(true);
+  bones.restQ = {}; for (const [n, b] of Object.entries(bones)) if (b.isBone) bones.restQ[n] = b.quaternion.clone();
+  document.getElementById('load').remove(); ready = true;
+}).catch(e => { document.getElementById('load').textContent = 'Could not load models: ' + e.message; console.error(e); });
+
+// ---- IK helpers (world space) ----
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _q = new THREE.Quaternion(), _pq = new THREE.Quaternion(), _bq = new THREE.Quaternion();
+function aim(bone, child, target) {
+  bone.updateMatrixWorld(true);
+  const bw = bone.getWorldPosition(_a.clone()), cw = child.getWorldPosition(_b.clone());
+  const cur = cw.sub(bw).normalize(), des = target.clone().sub(bw).normalize();
+  _q.setFromUnitVectors(cur, des);
+  bone.getWorldQuaternion(_bq); bone.parent.getWorldQuaternion(_pq);
+  bone.quaternion.copy(_pq.invert().multiply(_q.multiply(_bq)));
+  bone.updateMatrixWorld(true);
+}
+function worldRotate(bone, axis, angle) {
+  bone.getWorldQuaternion(_bq); bone.parent.getWorldQuaternion(_pq);
+  const q = new THREE.Quaternion().setFromAxisAngle(axis, angle);
+  bone.quaternion.copy(_pq.invert().multiply(q.multiply(_bq))); bone.updateMatrixWorld(true);
+}
+function twoBone(up, mid, end, target, pole) {
+  const A = up.getWorldPosition(V(0, 0, 0)), B = mid.getWorldPosition(V(0, 0, 0)), C = end.getWorldPosition(V(0, 0, 0));
+  const la = A.distanceTo(B), lb = B.distanceTo(C);
+  const toT = target.clone().sub(A); let d = toT.length(); const dir = toT.normalize();
+  d = Math.min(d, la + lb - 1e-4);
+  const p = pole.clone().addScaledVector(dir, -pole.dot(dir)).normalize();
+  const a = (la * la + d * d - lb * lb) / (2 * d), h = Math.sqrt(Math.max(0, la * la - a * a));
+  const knee = A.clone().addScaledVector(dir, a).addScaledVector(p, h);
+  aim(up, mid, knee); aim(mid, end, A.clone().addScaledVector(dir, d));
+}
+
+// ---- input ----
+let pedaling = false, sideCam = false;
+const pb = document.getElementById('pedal'), setP = v => { pedaling = v; pb.classList.toggle('on', v); };
+addEventListener('keydown', e => { if (e.code === 'KeyW' || e.code === 'ArrowUp') setP(true); });
+addEventListener('keyup', e => { if (e.code === 'KeyW' || e.code === 'ArrowUp') setP(false); });
+addEventListener('blur', () => setP(false));
+pb.addEventListener('pointerdown', e => { e.preventDefault(); setP(true); });
+['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => pb.addEventListener(ev, () => setP(false)));
+const camBtn = document.getElementById('cam');
+camBtn.addEventListener('click', () => { sideCam = !sideCam; camBtn.setAttribute('aria-pressed', sideCam); });
+// drag to orbit around the rider
+let yaw = 0.75, pitch = 0.22, drag = null;
+addEventListener('pointerdown', e => { if (e.target === renderer.domElement) drag = [e.clientX, e.clientY, yaw, pitch]; });
+addEventListener('pointermove', e => { if (!drag) return; yaw = drag[2] - (e.clientX - drag[0]) * 0.006; pitch = THREE.MathUtils.clamp(drag[3] + (e.clientY - drag[1]) * 0.004, -0.05, 1.2); });
+addEventListener('pointerup', () => drag = null);
+
+// ---- loop ----
+let speed = CRUISE, dist = 0, wheelAng = 0, crankAng = 0, cad = 0;
+const clock = new THREE.Clock(), spdEl = document.getElementById('spd'), stEl = document.getElementById('state');
+const fwd = V(-1, 0, 0), Zax = V(0, 0, 1);
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05), t = clock.elapsedTime;
+  if (pedaling) speed = Math.min(MAX, speed + 1.6 * dt); else speed += (CRUISE - speed) * Math.min(1, 0.8 * dt);
+  dist += speed * dt; rig.position.x = -dist;
+  if (ready) {
+    wheelAng += speed * dt / (WHEEL_R * S);
+    wheelF.rotation.z = wheelR.rotation.z = wheelAng;
+    const target = pedaling ? speed / (WHEEL_R * S) / 2.75 : 0;          // 44:16 style gearing
+    cad += (target - cad) * Math.min(1, 5 * dt); crankAng += cad * dt;
+    crank.rotation.z = crankAng;
+    // pose: reset to bind, lean, then IK
+    for (const [n, q] of Object.entries(bones.restQ)) bones[n].quaternion.copy(q);
+    const pump = Math.min(1, cad / 3);
+    bones.Hips.position.y = bones.Hips.position.y;                      // keep seat height
+    kid.updateMatrixWorld(true);
+    worldRotate(bones.Spine, Zax, 0.32 + Math.sin(crankAng * 2) * 0.015 * pump);
+    worldRotate(bones.Hips, V(1, 0, 0), Math.sin(crankAng) * 0.03 * pump);
+    worldRotate(bones.Head, Zax, -0.22);
+    crank.updateMatrixWorld(true);
+    const pl = crank.localToWorld(PED_L.clone()), pr = crank.localToWorld(PED_R.clone());
+    const ankleUp = V(0, 0.06, 0), back = V(0.025, 0, 0);
+    twoBone(bones.LeftUpLeg, bones.LeftLeg, bones.LeftFoot, pl.add(ankleUp).add(back), V(-1, 0.6, 0));
+    twoBone(bones.RightUpLeg, bones.RightLeg, bones.RightFoot, pr.add(ankleUp).add(back), V(-1, 0.6, 0));
+    const gl = bike.localToWorld(GRIP_L.clone()), gr = bike.localToWorld(GRIP_R.clone());
+    twoBone(bones.LeftArm, bones.LeftForeArm, bones.LeftHand, gl, V(0.4, -1, -0.6));
+    twoBone(bones.RightArm, bones.RightForeArm, bones.RightHand, gr, V(0.4, -1, 0.6));
+  }
+  for (const tl of tiles) if (tl.position.x - TILE / 2 > rig.position.x + 25) tl.position.x -= TILE * TILES;
+  // camera
+  const tgt = V(rig.position.x - 0.2, 0.85, rig.position.z);
+  const r = sideCam ? 3.4 : 3.2, yy = sideCam ? Math.PI / 2 : yaw, pp = sideCam ? 0.1 : pitch;
+  const want = V(tgt.x + Math.cos(yy) * Math.cos(pp) * r, tgt.y + Math.sin(pp) * r, tgt.z + Math.sin(yy) * Math.cos(pp) * r);
+  camera.position.lerp(want, 1 - Math.exp(-8 * dt)); camera.lookAt(tgt);
+  sun.position.set(rig.position.x + 4, 8, rig.position.z + 3); sun.target.position.copy(tgt);
+  spdEl.textContent = Math.round(speed * 3.6) + ' km/h'; stEl.textContent = pedaling ? 'Pedaling' : 'Coasting';
+  renderer.render(scene, camera);
+});
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+window.__ready = () => ready; window.__dbg = () => { const w = n => bones[n].getWorldPosition(V(0,0,0)); const la = w('LeftUpLeg').distanceTo(w('LeftLeg')), lb = w('LeftLeg').distanceTo(w('LeftFoot'));
+  crank.updateMatrixWorld(true); const pl = crank.localToWorld(PED_L.clone()); const seat = bike.localToWorld(SEAT.clone());
+  return { leg: la + lb, la, lb, hip: w('LeftUpLeg').toArray().map(x=>+x.toFixed(3)), pedal: pl.toArray().map(x=>+x.toFixed(3)), dist: w('LeftUpLeg').distanceTo(pl), seat: seat.toArray().map(x=>+x.toFixed(3)), hips: w('Hips').toArray().map(x=>+x.toFixed(3)), foot: w('LeftFoot').toArray().map(x=>+x.toFixed(3)), toe: w('LeftToeBase').toArray().map(x=>+x.toFixed(3)) }; };
+}
+</script>
+</body>
+</html>
